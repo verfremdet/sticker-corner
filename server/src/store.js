@@ -21,11 +21,32 @@ const VIDEO_MAX_DOWNLOAD = 100 * 1024 * 1024;
 const GIF_STEPS = [[480, 15], [400, 12], [320, 10], [240, 8]];
 // Sende-Version: etwas größer als Discord-Sticker (160 px), damit sie im Chat nicht riesig ist
 const SEND_SIDE = 224;
+/** tall or wide pictures (reels, screenshots) may get this long so text in them stays readable */
+const SEND_LONG = 400;
+/** bumped when the send version changes → new file name, so caches load it fresh */
+const SEND_VERSION = "2";
+
+/**
+ * Size of the send version: the SHORT side gets SEND_SIDE, the long side at most SEND_LONG.
+ * (Before, the long side was SEND_SIDE: a 9:16 reel ended up 126 px wide and its text was unreadable.)
+ */
+async function sendSize(buf, animated) {
+    try {
+        const m = await sharp(buf, { animated }).metadata();
+        const w = m.width, h = m.pageHeight ?? m.height;
+        if (!w || !h) return [SEND_SIDE, SEND_SIDE];
+        const scale = Math.min(SEND_SIDE / Math.min(w, h), SEND_LONG / Math.max(w, h));
+        return [Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))];
+    } catch {
+        return [SEND_SIDE, SEND_SIDE];
+    }
+}
 
 /** Kleine Sende-Version im selben Format (GIF/WebP bleiben animiert) */
 async function makeSmall(buf, ext) {
     const animated = ext === "gif" || ext === "webp";
-    let img = sharp(buf, { animated }).resize(SEND_SIDE, SEND_SIDE, { fit: "inside", withoutEnlargement: true });
+    const [w, h] = await sendSize(buf, animated);
+    let img = sharp(buf, { animated }).resize(w, h, { fit: "inside", withoutEnlargement: true });
     if (ext === "gif") img = img.gif({ effort: 7 });
     else if (ext === "webp") img = img.webp({ quality: 90 });
     else if (ext === "jpg") img = img.jpeg({ quality: 90 });
@@ -252,7 +273,9 @@ export class Store {
     /** Legt <id>.s.<ext> an; bei Fehler sendet das Plugin das Original */
     async writeSmall(id, buf, ext) {
         try {
-            const sendFile = `${id}.s.${ext}`;
+            // "<id>2.s.<ext>": new name, because the plugin keeps the old small file cached for a year,
+            // and still digits + ".s." so plugins already installed accept it (SEND_FILE_RE)
+            const sendFile = `${id}${SEND_VERSION}.s.${ext}`;
             await this.writeAtomic(sendFile, await makeSmall(buf, ext));
             return sendFile;
         } catch (e) {
@@ -280,11 +303,16 @@ export class Store {
     async backfillSmall() {
         let n = 0;
         for (const s of this.stickers.values()) {
-            if (s.sendFile) continue;
+            // old small versions (<id>.s.<ext>) were too small for tall/wide pictures → make them again
+            if (s.sendFile && !s.sendFile.startsWith(`${s.id}.s.`)) continue;
             const buf = await readFile(path.join(this.filesDir, s.file)).catch(() => null);
             if (!buf) continue;
-            s.sendFile = await this.writeSmall(s.id, buf, s.file.split(".").pop());
-            if (s.sendFile) n++;
+            const old = s.sendFile;
+            const next = await this.writeSmall(s.id, buf, s.file.split(".").pop());
+            if (!next) continue;
+            s.sendFile = next;
+            if (old) await rm(path.join(this.filesDir, old), { force: true });
+            n++;
         }
         if (n) {
             console.log(`Kleine Versionen nachgezogen: ${n}`);
