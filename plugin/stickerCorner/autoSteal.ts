@@ -159,9 +159,28 @@ function checkFavorites() {
     }
 }
 
+/**
+ * Messages sent from THIS Discord window. With Discord open on two devices (or twice), every copy of the
+ * plugin sees the same message – only the one that sent it may steal, else it is posted twice.
+ * The sending window first gets an "optimistic" copy with the message's nonce.
+ */
+const myNonces = new Set<string>();
+const myMessages = new Set<string>();
+function remember(set: Set<string>, value: string) {
+    set.add(value);
+    if (set.size > 200) set.delete(set.values().next().value!);
+}
+
 /** I sent a GIF link or a Discord sticker (through Discord's own pickers) */
 function onMessageCreate({ message, optimistic }: any) {
-    if (optimistic || !message || message.author?.id !== UserStore.getCurrentUser()?.id) return;
+    if (!message || message.author?.id !== UserStore.getCurrentUser()?.id) return;
+    if (optimistic) {
+        if (message.nonce) remember(myNonces, String(message.nonce));
+        return;
+    }
+    // the real message: from this window only if its nonce was seen here (updates come without nonce)
+    if (message.nonce && myNonces.has(String(message.nonce))) remember(myMessages, String(message.id));
+    if (!myMessages.has(String(message.id))) return;
     if (message.channel_id === stickerChannelId()) return;
     const content = String(message.content ?? "").trim();
     if (sentByCorner.has(gifKey(content))) return;
