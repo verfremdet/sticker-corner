@@ -199,26 +199,53 @@ async function addMessage(message, { live = true } = {}) {
         }
         return;
     }
+    let media = 0;
+    const twins = [];
     for (const attachment of message.attachments.values()) {
         if (!mediaExt(attachment)) continue;
+        media++;
         try {
             if (await store.add({ attachment, message })) {
                 brain.stickersChanged();
                 console.log(`+ ${attachment.name} (${message.author?.username})`);
-            }
+            } else if (store.dupes[attachment.id]) twins.push(store.dupes[attachment.id]);
         } catch (e) {
             console.error(`Bild ${attachment.id}:`, e.message);
         }
     }
-    await addReels(message, { live });
+    const reels = await addReels(message, { live });
+    if (live) await rejectTwins(message, [...twins, ...reels.twins], media + reels.count);
+}
+
+/**
+ * Someone posted a picture the corner already has → turn it down:
+ * delete the post (only when everything in it is a twin) and tell the poster which sticker it is.
+ * The notice pings the poster and disappears after 30 s.
+ */
+async function rejectTwins(message, twins, media) {
+    if (!twins.length || message.author?.bot) return;
+    const names = [...new Set(twins.map(id => store.stickers.get(id)?.name).filter(Boolean))];
+    const what = names.length ? names.map(n => `„${n}“`).join(", ") : "dieses Bild";
+    const all = twins.length >= media;
+    if (all) await message.delete().catch(e => console.error("Doppel löschen:", e.message));
+    else message.react("🔁").catch(() => {});
+    console.log(`Doppel abgelehnt: ${what} (${message.author?.username})${all ? " – Nachricht gelöscht" : ""}`);
+    const text = `<@${message.author.id}> ${what} gibt es schon im Sticker Corner${all ? " – dein Post wurde nicht doppelt aufgenommen und gelöscht." : " – der Rest von deinem Post ist drin."}`;
+    const notice = await message.channel.send({ content: text, allowedMentions: { users: [message.author.id] } })
+        .catch(e => (console.error("Doppel-Hinweis:", e.message), null));
+    if (notice) setTimeout(() => notice.delete().catch(() => {}), 30_000).unref?.();
 }
 
 /** Reel ids that are being downloaded right now (create + update of the same post come together) */
 const reelBusy = new Set();
 
-/** Instagram Reel links → video → GIF sticker (✅ added, 🔁 was already there, ⚠️ could not get it) */
+/**
+ * Instagram Reel links → video → GIF sticker (✅ added, ⚠️ could not get it; twins are turned down by rejectTwins)
+ * @returns {Promise<{ count: number, twins: string[] }>}
+ */
 async function addReels(message, { live = true } = {}) {
     const reels = reelsOf(message);
+    const twins = [];
     for (const [i, { code, url }] of reels.entries()) {
         const id = reelId(message.id, i);
         if (store.has(id) || store.dupes[id] || reelBusy.has(id)) continue;
@@ -230,7 +257,8 @@ async function addReels(message, { live = true } = {}) {
                 brain.stickersChanged();
                 console.log(`+ Reel ${code} (${message.author?.username})`);
             }
-            if (live) message.react(added ? "✅" : store.dupes[id] ? "🔁" : "⚠️").catch(() => {});
+            if (store.dupes[id]) twins.push(store.dupes[id]);
+            else if (live) message.react(added ? "✅" : "⚠️").catch(() => {});
         } catch (e) {
             console.error(`Reel ${code}:`, e.message);
             if (live) message.react("⚠️").catch(() => {});
@@ -238,6 +266,7 @@ async function addReels(message, { live = true } = {}) {
             reelBusy.delete(id);
         }
     }
+    return { count: reels.length, twins };
 }
 
 // Abgleich beim Start: fehlende Bilder holen, gelöschte entfernen.

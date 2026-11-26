@@ -114,6 +114,8 @@ export class Store {
         this.dupes = {};
         this.version = 0;
         this.saveTimer = null;
+        /** additions run one after another, so two posts of the same picture at once can't both get in */
+        this.queue = Promise.resolve();
     }
 
     async load() {
@@ -154,7 +156,13 @@ export class Store {
      * @param {{ attachment: any, message: any, buf?: Buffer, name?: string }} p
      *   buf: file already downloaded (Instagram Reel), name: name when the post has no text
      */
-    async add({ attachment, message, buf: given, name: givenName }) {
+    add(p) {
+        const run = this.queue.then(() => this.addNow(p));
+        this.queue = run.catch(() => {});
+        return run;
+    }
+
+    async addNow({ attachment, message, buf: given, name: givenName }) {
         const ext = mediaExt(attachment);
         if (!ext || this.stickers.has(attachment.id)) return false;
         if (this.stickers.has(this.dupes[attachment.id])) return false;
