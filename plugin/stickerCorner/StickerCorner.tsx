@@ -8,6 +8,7 @@ import { Channel } from "@vencord/discord-types";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
 import type { ReactNode } from "react";
 
+import { markSentByCorner } from "./autoSteal";
 import { CategoryChip, categoriesOf, categoryLabel as catLabel, chipsFor } from "./categories";
 import { isBarHidden, setBarHidden } from "./fitsBar";
 import { lang, t } from "./i18n";
@@ -445,7 +446,7 @@ export function StickerCornerPanel({ channel, close }: Props) {
                     <FitsSection channelId={channel.id}>
                         {fits.map(f => f.sticker
                             ? <Tile key={f.key} sticker={f.sticker} {...handlers} onSend={(st, e) => { usedFit.current = true; onSend(st, e); }} />
-                            : <GifTile key={f.key} gif={f.gif!} onSend={g => { usedFit.current = true; sendMessage(channel.id, { content: g.url }); close(); }} />)}
+                            : <GifTile key={f.key} gif={f.gif!} onSend={g => { usedFit.current = true; markSentByCorner(g.url); sendMessage(channel.id, { content: g.url }); close(); }} />)}
                     </FitsSection>
                 )}
                 {!narrowed && <Section id="favorites" title={t("favorites", { n: favorites.length })} stickers={favorites} {...handlers} />}

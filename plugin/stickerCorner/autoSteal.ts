@@ -47,6 +47,17 @@ const isMediaFile = (u: string) => { try { return /\.(gif|mp4|webm|webp|png|jpe?
 /** same GIF = same link; Discord file links lose their expiring "?ex=…" part */
 export const gifKey = (url: string) => DISCORD_FILE_RE.test(url) ? url.split("?")[0] : url;
 
+/**
+ * GIF links Sticker Corner itself just sent (Fits right now, GIF tiles) → never "stolen" again:
+ * only GIFs sent through Discord's own pickers are taken over.
+ */
+const sentByCorner = new Map<string, number>();
+export function markSentByCorner(url: string) {
+    const now = Date.now();
+    for (const [k, t] of sentByCorner) if (now - t > 5 * 60_000) sentByCorner.delete(k);
+    sentByCorner.set(gifKey(url.trim()), now);
+}
+
 function save() {
     DataStore.set(KEY, stolen);
     setStolenGifs(stolen);
@@ -153,6 +164,7 @@ function onMessageCreate({ message, optimistic }: any) {
     if (optimistic || !message || message.author?.id !== UserStore.getCurrentUser()?.id) return;
     if (message.channel_id === stickerChannelId()) return;
     const content = String(message.content ?? "").trim();
+    if (sentByCorner.has(gifKey(content))) return;
     if (GIF_LINK_RE.test(content)) {
         const e = message.embeds?.[0];
         const candidates = [e?.video?.url, e?.image?.url, e?.thumbnail?.url, content].filter(Boolean) as string[];

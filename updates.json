@@ -1,6 +1,18 @@
 {
-    "version": "1.16.1",
+    "version": "1.16.2",
     "news": [
+        {
+            "version": "1.16.2",
+            "date": "2026-11-26",
+            "items": {
+                "en": [
+                    "Fix: GIFs you send from Fits right now or the GIF tiles are no longer posted into the sticker channel – only GIFs from Discord's own picker are taken over"
+                ],
+                "de": [
+                    "Fix: GIFs, die du aus „Passt gerade“ oder den GIF-Kacheln sendest, landen nicht mehr im Sticker-Kanal – übernommen werden nur noch GIFs aus Discords eigenem GIF-Fenster"
+                ]
+            }
+        },
         {
             "version": "1.16.1",
             "date": "2026-11-16",

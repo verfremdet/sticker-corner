@@ -8,6 +8,7 @@ import * as DataStore from "@api/DataStore";
 import { Channel } from "@vencord/discord-types";
 import { FluxDispatcher, useEffect, useRef, useState } from "@webpack/common";
 
+import { markSentByCorner } from "./autoSteal";
 import { lang, t } from "./i18n";
 import { settings } from "./settings";
 import { cl } from "./StickerCorner";
@@ -98,7 +99,7 @@ export function FitsBar({ channel }: { channel: Channel; }) {
 
     const send = (f: Suggestion) => {
         if (f.sticker) sendSticker(f.sticker, channel.id);
-        else if (f.gif) sendMessage(channel.id, { content: f.gif.url });
+        else if (f.gif) { markSentByCorner(f.gif.url); sendMessage(channel.id, { content: f.gif.url }); }
         setTimeout(() => setTick(n => n + 1), 300);
     };
 
