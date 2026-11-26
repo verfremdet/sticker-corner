@@ -60,29 +60,44 @@ export function fetchReel(url) {
     return run;
 }
 
-/** Embed helpers that answer a link preview bot with the plain MP4 (no login, no account) */
+/**
+ * Embed helpers that answer a link preview bot with the MP4 (no login, no account).
+ * Some send the file directly, others a page whose og:video points to it.
+ * For some posts a helper only has the cover picture (JPEG) – then the next one is asked.
+ */
 const MIRRORS = [
     code => `https://kkinstagram.com/reel/${code}/`,
-    code => `https://www.uuinstagram.com/videos/${code}/1`,
+    code => `https://www.zzinstagram.com/reel/${code}/`,
+    code => `https://www.uuinstagram.com/reel/${code}/`,
 ];
 const MAX_VIDEO = 100 * 1024 * 1024;
+const BOT_UA = "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)";
+
+const get = url => fetch(url, { headers: { "User-Agent": BOT_UA }, redirect: "follow", signal: AbortSignal.timeout(60_000) });
+
+/** the response is a video → { buf, ext }, else null */
+async function asVideo(res) {
+    const type = (res.headers.get("content-type") ?? "").split(";")[0];
+    if (!res.ok || !type.startsWith("video/")) return null;
+    if (Number(res.headers.get("content-length") ?? 0) > MAX_VIDEO) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 1000 || buf.length > MAX_VIDEO) return null;
+    return { buf, ext: type.includes("webm") ? "webm" : type.includes("quicktime") ? "mov" : "mp4" };
+}
 
 async function viaMirror(code) {
     for (const make of MIRRORS) {
         const url = make(code);
         try {
-            const res = await fetch(url, {
-                headers: { "User-Agent": "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)" },
-                redirect: "follow",
-                signal: AbortSignal.timeout(60_000),
-            });
-            const type = (res.headers.get("content-type") ?? "").split(";")[0];
-            if (!res.ok || !type.startsWith("video/")) continue;
-            if (Number(res.headers.get("content-length") ?? 0) > MAX_VIDEO) continue;
-            const buf = Buffer.from(await res.arrayBuffer());
-            if (buf.length < 1000 || buf.length > MAX_VIDEO) continue;
-            const ext = type.includes("webm") ? "webm" : type.includes("quicktime") ? "mov" : "mp4";
-            return { buf, ext, name: "reel", via: new URL(url).hostname };
+            const res = await get(url);
+            let video = await asVideo(res.clone());
+            if (!video && (res.headers.get("content-type") ?? "").includes("html")) {
+                const html = await res.text();
+                const og = /property="og:video(?::secure_url)?"\s+content="([^"]+)"/.exec(html)?.[1]
+                    ?? /content="([^"]+)"\s+property="og:video/.exec(html)?.[1];
+                if (og) video = await asVideo(await get(new URL(og.replace(/&amp;/g, "&"), res.url).href));
+            }
+            if (video) return { ...video, name: "reel", via: new URL(url).hostname };
         } catch { /* next helper */ }
     }
     return null;
