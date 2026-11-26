@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Client, Events, GatewayIntentBits, Partials } from "discord.js";
 import { Brain } from "./brain.js";
 import { fingerprint } from "./fingerprint.js";
+import { fetchReel, reelId, reelLinks } from "./reel.js";
 import { download, stealFromLobbies } from "./steal.js";
 import { cleanText, mediaExt, Store, TYPE_BY_EXT } from "./store.js";
 
@@ -180,7 +181,9 @@ const isStolen = message => message.author?.id === client.user?.id && message.at
     [...message.attachments.values()].every(a => (a.name ?? "").startsWith("lobby__"));
 const isPerson = message => !message.author?.bot || isStolen(message);
 
-const hasMedia = message => [...message.attachments.values()].some(a => mediaExt(a));
+const hasMedia = message => [...message.attachments.values()].some(a => mediaExt(a)) || reelLinks(message.content).length > 0;
+/** Reel links of a person's post in the sticker channel */
+const reelsOf = message => message.author?.bot ? [] : reelLinks(message.content);
 /** Antwort ohne eigenes Bild → benennt das Bild, auf das geantwortet wurde */
 const replyTarget = message =>
     !message.author?.bot && !hasMedia(message) ? message.reference?.messageId ?? null : null;
@@ -207,6 +210,34 @@ async function addMessage(message, { live = true } = {}) {
             console.error(`Bild ${attachment.id}:`, e.message);
         }
     }
+    await addReels(message, { live });
+}
+
+/** Reel ids that are being downloaded right now (create + update of the same post come together) */
+const reelBusy = new Set();
+
+/** Instagram Reel links → video → GIF sticker (✅ added, 🔁 was already there, ⚠️ could not get it) */
+async function addReels(message, { live = true } = {}) {
+    const reels = reelsOf(message);
+    for (const [i, { code, url }] of reels.entries()) {
+        const id = reelId(message.id, i);
+        if (store.has(id) || store.dupes[id] || reelBusy.has(id)) continue;
+        reelBusy.add(id);
+        try {
+            const { buf, ext, name } = await fetchReel(url);
+            const added = await store.add({ attachment: { id, name: `${code}.${ext}`, size: buf.length }, message, buf, name });
+            if (added) {
+                brain.stickersChanged();
+                console.log(`+ Reel ${code} (${message.author?.username})`);
+            }
+            if (live) message.react(added ? "✅" : store.dupes[id] ? "🔁" : "⚠️").catch(() => {});
+        } catch (e) {
+            console.error(`Reel ${code}:`, e.message);
+            if (live) message.react("⚠️").catch(() => {});
+        } finally {
+            reelBusy.delete(id);
+        }
+    }
 }
 
 // Abgleich beim Start: fehlende Bilder holen, gelöschte entfernen.
@@ -222,6 +253,7 @@ async function fullSync() {
         if (batch.size === 0) break;
         for (const message of batch.values()) {
             if (isPerson(message)) for (const a of message.attachments.values()) if (mediaExt(a)) seen.add(a.id);
+            reelsOf(message).forEach((_, i) => seen.add(reelId(message.id, i)));
             // Antworten erst nach allen Bildern anwenden (Verlauf kommt von neu nach alt)
             if (replyTarget(message)) replies.push(message);
             else await addMessage(message, { live: false });
@@ -284,10 +316,12 @@ client.on(Events.MessageUpdate, async (_old, m) => {
     // Bearbeitete Antwort → Name mitziehen
     const target = replyTarget(m);
     if (target) return void store.nameByReply(target, m);
-    // Anhänge, die beim Bearbeiten entfernt wurden, rauswerfen
-    const now = new Set(m.attachments.keys());
+    // Anhänge (und Reel-Links), die beim Bearbeiten entfernt wurden, rauswerfen
+    const now = new Set([...m.attachments.keys(), ...reelsOf(m).map((_, i) => reelId(m.id, i))]);
     for (const id of store.idsOfMessage(m.id)) if (!now.has(id)) await store.remove(id);
     store.updateName(m.id, m);
+    // a Reel link added by editing
+    addReels(m).catch(e => console.error("Reel:", e.message));
 });
 
 client.on(Events.Error, e => console.error("Discord:", e.message));

@@ -58,6 +58,28 @@ export function mediaExt(attachment) {
     return m[1].toLowerCase() === "jpeg" ? "jpg" : m[1].toLowerCase();
 }
 
+/**
+ * Black bars around the picture (over the first 15 s, all frames together) → "crop=w:h:x:y" or null.
+ * Only near-black counts (limit 24/255), so a dark scene inside the video is never cut.
+ */
+export async function blackBorders(src) {
+    try {
+        const { stderr } = await execFile("ffmpeg", ["-hide_banner", "-t", String(VIDEO_MAX_SECONDS), "-i", src,
+            "-vf", "cropdetect=limit=24:round=2:reset=0:skip=0", "-an", "-f", "null", "-"], { timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
+        const all = [...stderr.matchAll(/crop=(\d+):(\d+):(\d+):(\d+)/g)];
+        const size = /Stream #.*Video:.*?(\d{2,5})x(\d{2,5})/.exec(stderr);
+        if (!all.length || !size) return null;
+        const [, w, h, x, y] = all.at(-1).map(Number);
+        const [iw, ih] = [Number(size[1]), Number(size[2])];
+        // nothing worth cutting, or the detection would leave almost nothing (all-black video)
+        if (w < 32 || h < 32 || w * h < iw * ih * 0.02) return null;
+        if (iw - w < 8 && ih - h < 8) return null;
+        return `crop=${w}:${h}:${x}:${y}`;
+    } catch {
+        return null;
+    }
+}
+
 /** Video oder großes GIF → GIF unter MAX_BYTES (oder null, wenn es nicht klein genug wird) */
 async function toGif(input, inExt) {
     const dir = await mkdtemp(path.join(os.tmpdir(), "stickercorner-"));
@@ -65,8 +87,10 @@ async function toGif(input, inExt) {
         const src = path.join(dir, `in.${inExt}`);
         const out = path.join(dir, "out.gif");
         await writeFile(src, input);
+        // Reels and screen recordings often have black bars around the picture → cut them off
+        const crop = await blackBorders(src);
         for (const [width, fps] of GIF_STEPS) {
-            const filter = `fps=${fps},scale='min(${width},iw)':-2:flags=lanczos,split[a][b];` +
+            const filter = `${crop ? crop + "," : ""}fps=${fps},scale='min(${width},iw)':-2:flags=lanczos,split[a][b];` +
                 "[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle";
             await execFile("ffmpeg", ["-y", "-v", "error", "-t", String(VIDEO_MAX_SECONDS), "-i", src,
                 "-vf", filter, "-an", "-loop", "0", out], { timeout: 180_000 });
@@ -126,7 +150,11 @@ export class Store {
     }
 
     /** Lädt Bild oder Video herunter, wandelt/verkleinert bei Bedarf und trägt es ein. */
-    async add({ attachment, message }) {
+    /**
+     * @param {{ attachment: any, message: any, buf?: Buffer, name?: string }} p
+     *   buf: file already downloaded (Instagram Reel), name: name when the post has no text
+     */
+    async add({ attachment, message, buf: given, name: givenName }) {
         const ext = mediaExt(attachment);
         if (!ext || this.stickers.has(attachment.id)) return false;
         if (this.stickers.has(this.dupes[attachment.id])) return false;
@@ -136,9 +164,12 @@ export class Store {
             return false;
         }
 
-        const res = await fetch(attachment.url);
-        if (!res.ok) throw new Error(`Download ${attachment.id}: HTTP ${res.status}`);
-        let buf = Buffer.from(await res.arrayBuffer());
+        let buf = given;
+        if (!buf) {
+            const res = await fetch(attachment.url);
+            if (!res.ok) throw new Error(`Download ${attachment.id}: HTTP ${res.status}`);
+            buf = Buffer.from(await res.arrayBuffer());
+        }
         let fileExt = ext;
 
         if (isVideo || (ext === "gif" && buf.length > MAX_BYTES)) {
@@ -182,7 +213,7 @@ export class Store {
         await this.writeAtomic(file, buf);
         const sendFile = await this.writeSmall(attachment.id, buf, fileExt);
 
-        const baseName = stickerName(message, attachment);
+        const baseName = (!parseReply(message.content).text && givenName) || stickerName(message, attachment);
         const baseTags = parseReply(message.content).tags ?? [];
         this.stickers.set(attachment.id, {
             id: attachment.id,
@@ -259,7 +290,9 @@ export class Store {
         for (const id of this.idsOfMessage(messageId)) {
             const s = this.stickers.get(id);
             if (!message.content?.trim()) continue;
-            s.baseName = stickerName(message, { name: s.file });
+            // only a link (Reel) or emojis left → keep the name it has
+            const text = parseReply(message.content).text;
+            if (text) s.baseName = text.slice(0, 60);
             s.baseTags = parseReply(message.content).tags ?? s.baseTags ?? [];
             touched = this.recomputeName(s) || touched;
         }
