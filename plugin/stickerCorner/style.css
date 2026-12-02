@@ -1836,3 +1836,114 @@
     from { transform: scale(0.6); }
     to { transform: scale(1); }
 }
+
+/* VosCompressor-Fenster: zu große Dateien ohne Nitro verkleinern */
+.vc-sc-vc-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 4px 0 8px;
+}
+
+.vc-sc-vc-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--vc-sc-font);
+    font-weight: 800;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-sc-vc-icon {
+    width: 18px;
+    height: 18px;
+    flex: none;
+}
+
+.vc-sc-vc-files {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.vc-sc-vc-file {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-left: 3px solid var(--vc-sc-accent);
+    background: var(--background-secondary, var(--background-base-lower, #2b2d31));
+}
+
+.vc-sc-vc-row {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    min-width: 0;
+}
+
+.vc-sc-vc-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-normal, var(--text-default, #dbdee1));
+    font-weight: 600;
+}
+
+.vc-sc-vc-size {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-sc-vc-bar {
+    height: 6px;
+    background: var(--background-tertiary, var(--background-base-lowest, #1e1f22));
+    overflow: hidden;
+}
+
+.vc-sc-vc-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #8e7cff, #c4baff);
+    transition: width 0.3s ease;
+}
+
+.vc-sc-vc-note,
+.vc-sc-vc-text {
+    color: var(--text-muted, #949ba4);
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+.vc-sc-vc-text {
+    color: var(--text-normal, var(--text-default, #dbdee1));
+}
+
+.vc-sc-vc-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    color: var(--text-muted, #949ba4);
+    font-size: 14px;
+}
+
+.vc-sc-vc-check input {
+    accent-color: var(--vc-sc-accent);
+    width: 16px;
+    height: 16px;
+    margin: 0;
+}
+
+.vc-sc-vc-error {
+    padding: 10px 12px;
+    border-left: 3px solid var(--status-danger, #f23f43);
+    color: var(--text-normal, var(--text-default, #dbdee1));
+    font-size: 14px;
+    line-height: 1.4;
+}

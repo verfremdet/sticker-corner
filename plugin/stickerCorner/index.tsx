@@ -27,6 +27,7 @@ import { startUpdater, stopUpdater } from "./updater";
 import { isTeam, isTicket, startTickets, stopTickets } from "./tickets/store";
 import { TicketBar } from "./tickets/TicketBar";
 import { VERSION } from "./version";
+import { handleTooLarge } from "./vosCompressor";
 
 interface PanelArgs {
     activeView: string;
@@ -88,8 +89,21 @@ export default definePlugin({
                 match: /(let\{channel:(\i),type:(\i),activeCommand:\i,pendingReply:.{0,2500}?)\{stacked:(\i),floating:(\i)\}/,
                 replace: "$1($self.addTicketBar($4,$2,$3),{stacked:$4,floating:$5})"
             }
+        },
+        {
+            // VosCompressor: Discords promptToUpload prüft die Größe – ist eine Datei zu groß, fragen wir vorher
+            find: "Unexpected mismatch between files and file metadata",
+            replacement: {
+                match: /if\((\(0,\i\.\i\)\(\{files:(\i),guildId:\i\}\))\)return void/,
+                replace: "if($1&&$self.compressTooLarge($2,arguments))return;if($1)return void"
+            }
         }
     ],
+
+    // VosCompressor: ohne Nitro zu große Dateien verkleinern statt Discords Fehlermeldung
+    compressTooLarge(files: File[], args: IArguments) {
+        return handleTooLarge(files, args);
+    },
 
     addTicketBar(stacked: ReactNode[], channel: Channel, type: any) {
         try {

@@ -1,6 +1,20 @@
 {
-    "version": "1.16.2",
+    "version": "1.17.0",
     "news": [
+        {
+            "version": "1.17.0",
+            "date": "2026-12-02",
+            "items": {
+                "en": [
+                    "🗜️ VosCompressor: a file is too big for Discord without Nitro (over 20 MB)? Instead of the error you get “Shrink with VosCompressor?” – pictures, videos and GIFs are made to fit and land in the message box as usual, your original stays untouched",
+                    "Videos and GIFs need ffmpeg once – on Windows one click installs it (about 1–2 minutes). Ask / always / off in the plugin settings"
+                ],
+                "de": [
+                    "🗜️ VosCompressor: Ist eine Datei ohne Nitro zu groß für Discord (über 20 MB), kommt statt der Fehlermeldung „Mit VosCompressor verkleinern?“ – Bilder, Videos und GIFs werden passend klein und landen wie gewohnt im Eingabefeld, das Original bleibt unverändert",
+                    "Für Videos und GIFs braucht es einmal ffmpeg – unter Windows installiert ein Klick es (etwa 1–2 Minuten). Fragen / immer / aus in den Plugin-Einstellungen"
+                ]
+            }
+        },
         {
             "version": "1.16.2",
             "date": "2026-11-26",

@@ -34,6 +34,15 @@ export const settings = definePluginSettings({
         description: "Also take your favorite GIFs from Discord's GIF picker (and make them favorites here) / Auch deine Lieblings-GIFs aus Discords GIF-Fenster übernehmen (und hier zu Favoriten machen)",
         default: false,
     },
+    compressor: {
+        type: OptionType.SELECT,
+        description: "VosCompressor: files too big for Discord without Nitro (over 20 MB) / Dateien, die ohne Nitro zu groß sind (über 20 MB)",
+        options: [
+            { label: "Ask: shrink with VosCompressor? / Fragen: mit VosCompressor verkleinern?", value: "ask", default: true },
+            { label: "Always shrink automatically / Immer automatisch verkleinern", value: "auto" },
+            { label: "Off (Discord's error) / Aus (Discords Fehlermeldung)", value: "off" },
+        ],
+    },
     sounds: {
         type: OptionType.BOOLEAN,
         description: "Sounds (slot machine, ticket helper) / Klänge",

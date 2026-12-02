@@ -13,6 +13,8 @@ import { homedir } from "os";
 import { join } from "path";
 import { promisify } from "util";
 
+import * as VC from "./vosCompressorNative";
+
 // Nur diese beiden Adressen darf das Plugin laden – sonst nichts.
 CspPolicies["stickers.verfremdet.com"] = ImageSrc;
 CspPolicies["stickers.finalstate.de"] = ImageSrc;
@@ -40,6 +42,14 @@ export async function fetchMedia(_: IpcMainInvokeEvent, url: string): Promise<{ 
     if (data.length > MEDIA_MAX) return { error: "size" };
     return { data, type: (res.headers.get("content-type") ?? "").split(";")[0] };
 }
+
+// VosCompressor: zu große Videos/GIFs für Discord verkleinern (Logik in vosCompressorNative.ts)
+export const vcCheck = (_: IpcMainInvokeEvent) => VC.vcCheck();
+export const vcStart = (_: IpcMainInvokeEvent, input: Parameters<typeof VC.vcStart>[0]) => VC.vcStart(input);
+export const vcStatus = (_: IpcMainInvokeEvent, id: string) => VC.vcStatus(id);
+export const vcResult = (_: IpcMainInvokeEvent, id: string) => VC.vcResult(id);
+export const vcCancel = (_: IpcMainInvokeEvent, id: string) => VC.vcCancel(id);
+export const vcInstallFfmpeg = (_: IpcMainInvokeEvent) => VC.vcInstallFfmpeg();
 
 const exists = (p: string) => stat(p).then(() => true, () => false);
 
