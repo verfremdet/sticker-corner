@@ -3,8 +3,10 @@
  * Solange du in einem Call bist (und Clips an sind), hält ein Ringpuffer die letzten Sekunden bereit:
  *  - Bild: der größte sichtbare Stream bzw. die Kamera (Discords <video> mit MediaStream), sonst dein Bildschirm
  *    oder das Discord-Fenster (Einstellung)
- *  - Ton: der Ton des PCs (Windows-Loopback, enthält die Stimmen im Call) + dein Mikrofon, nur wenn Discord dich
- *    gerade sprechen lässt (SpeakingStore, also auch Push-to-Talk und Stummschaltung richtig)
+ *  - Ton: Windows: Ton-Helfer vos-clip-audio.exe (Prozess-Loopback: Discord + alle anderen Programme, egal auf welchem
+ *    Ausgabegerät; Musik-Programme nur mit Einstellung „Musik im Clip“), sonst/als Rückfall der Desktop-Loopback des
+ *    Standardgeräts + dein Mikrofon, nur wenn Discord dich gerade sprechen lässt (SpeakingStore, also auch Push-to-Talk
+ *    und Stummschaltung richtig)
  * Hotkey → Stücke zu MP4 zusammensetzen (clipNative.ts, ffmpeg) → ohne Nitro zu groß: VosCompressor (vcStart)
  * → fertig als Anhang ins Eingabefeld (Discords promptToUpload), gesendet wird erst mit Enter.
  */
@@ -14,6 +16,7 @@ import { RenderModalProps } from "@vencord/discord-types";
 import { findStoreLazy } from "@webpack";
 import { ChannelStore, DraftType, Modal, openModal, SelectedChannelStore, UploadHandler, UserStore } from "@webpack/common";
 
+import { CLIP_PCM_PROCESSOR, CLIP_PCM_WORKLET } from "./clipAudioWorklet";
 import { ClipRing } from "./clipRing";
 import { lang } from "./i18n";
 import { closeNotice, notice, NoticeOpts, Tone } from "./notice";
@@ -27,6 +30,7 @@ const MediaEngineStore = findStoreLazy("MediaEngineStore");
 
 const de = () => lang() === "de";
 const isMac = () => navigator.platform.toLowerCase().includes("mac");
+const isWin = () => navigator.platform.toLowerCase().startsWith("win");
 const mb = (b: number) => (b / 1024 / 1024).toLocaleString(de() ? "de-DE" : "en-US", { maximumFractionDigits: 1 }) + " MB";
 const seconds = () => Number(settings.store.clipSeconds) || 30;
 const hotkey = () => (settings.store.clipHotkey || "Alt+Shift+C").trim();
@@ -90,6 +94,8 @@ interface Rig {
     mic: MediaStream | null;
     placeholder: MediaStream | null;
     stopGate(): void;
+    /** Ton-Helfer (Windows): Einspeisung ins AudioWorklet, null = alter Weg (Desktop-Loopback) oder Mac */
+    pcm: PcmFeed | null;
 }
 
 let rig: Rig | null = null;
@@ -100,14 +106,17 @@ let busy = false;
 let warnedAudio = false;
 let warnedFfmpeg = false;
 
-/** Bildschirm/Fenster + Ton des PCs. Windows: Loopback geht nur zusammen mit einer Bildquelle. */
-async function openCapture(): Promise<MediaStream | null> {
+/**
+ * Bildschirm/Fenster + Ton des PCs. Windows: Loopback geht nur zusammen mit einer Bildquelle.
+ * withAudio=false: nur Bild (der Ton kommt vom Ton-Helfer – Desktop-Loopback dazu wäre doppelt bzw. nur das Standardgerät).
+ */
+async function openCapture(withAudio: boolean): Promise<MediaStream | null> {
     const id = await Native.clipSource(settings.store.clipVideo === "window" ? "window" : "screen");
     if (!id) return null;
     const video = { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: id, maxWidth: 1920, maxHeight: 1080, maxFrameRate: 30 } };
     // macOS: Desktop-Ton über diesen alten Weg gibt es dort nicht, und die Anfrage kann den Renderer beenden
     // (electron/electron#47512, „bad IPC“) – try/catch hilft dann nicht. Darum auf dem Mac nur Bild anfragen.
-    if (!isMac()) {
+    if (withAudio && !isMac()) {
         try {
             return await navigator.mediaDevices.getUserMedia({ audio: { mandatory: { chromeMediaSource: "desktop" } }, video } as any);
         } catch (e) {
@@ -180,6 +189,80 @@ function videoTrack(r: Rig): MediaStreamTrack {
     return r.placeholder.getVideoTracks()[0];
 }
 
+// ---------- Ton-Helfer (Windows): PCM → AudioWorklet ----------
+
+/*
+ * Gleichlauf mit dem Mikrofon: Das Mikrofon liegt 0,25 s verzögert (+ ~10 ms Eingabepuffer von Chromium) ≈ 260 ms hinter
+ * dem Sprechen. Die Stimmen der anderen sollen genauso weit hinter dem Hören liegen, sonst antwortest du im Clip zu früh:
+ *   100 ms  fester Nachlauf des Helfers (Ausgang hängt 100 ms hinter seiner Uhr, tools/clipAudio/README.md)
+ * +  ~5 ms  Hauptprozess + IPC: Das Worklet holt alle 40 ms ab, das Neueste darin ist höchstens 10 ms alt (10-ms-Takt)
+ * + 150 ms  Jitter-Puffer: Vorlauf auf genau 150 ms, danach läuft der Strom lückenlos – die Verzögerung bleibt fest
+ *           (tests/clipAudio/worklet.test.mjs: 153 ms, Hänger des Renderers kommen danach wieder auf denselben Wert)
+ * ≈ 255 ms  → 5–15 ms neben dem Mikrofon; hörbar wäre erst ein Versatz von ~50 ms.
+ * Gemessen mit dem echten Helfer (tests/clipAudio/native.test.mjs): Tonstart → PCM im Renderer ~165 ms, davon ~33 ms
+ * Windows-Ausgabeweg (den hat man beim Hören auch) und bis zu 40 ms Warten aufs Abholen (im Worklet-Betrieb Teil der 150 ms).
+ */
+const PCM_TARGET_MS = 150;
+const PCM_HI_MS = PCM_TARGET_MS + 120; // darüber: Ältestes verwerfen (Renderer hing oder Uhren laufen auseinander)
+const PCM_PULL_MS = 40;
+
+let pcmModuleUrl: string | null = null;
+let warnedHelper = false;
+
+interface PcmFeed { node: AudioWorkletNode; stop(): void; restart(): Promise<void>; }
+
+async function helperStart(): Promise<{ ok: boolean; reason?: string; }> {
+    try { return await Native.clipAudioStart({ music: !!settings.store.clipMusic }); } catch (e) {
+        console.error("[StickerCorner] Clip: Ton-Helfer:", e);
+        return { ok: false, reason: "failed" };
+    }
+}
+
+function warnHelper(reason?: string) {
+    if (warnedHelper) return;
+    warnedHelper = true;
+    console.warn("[StickerCorner] Clip: Ton-Helfer nicht verfügbar (" + reason + "), nehme den Ton des Standardgeräts (Desktop-Loopback)");
+}
+
+/** Worklet anlegen und mit dem PCM des (schon gestarteten) Helfers füttern; Nachschub fordert das Worklet selbst an */
+async function openPcmFeed(ctx: AudioContext): Promise<PcmFeed> {
+    pcmModuleUrl ??= URL.createObjectURL(new Blob([CLIP_PCM_WORKLET], { type: "text/javascript" }));
+    await ctx.audioWorklet.addModule(pcmModuleUrl);
+    const f = (ms: number) => Math.round(48000 * ms / 1000);
+    const node = new AudioWorkletNode(ctx, CLIP_PCM_PROCESSOR, {
+        numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+        processorOptions: { targetFrames: f(PCM_TARGET_MS), hiFrames: f(PCM_HI_MS), capFrames: f(2000), pullFrames: f(PCM_PULL_MS) },
+    });
+    let stopped = false, inflight = false, pauseUntil = 0, lastRestart = 0;
+    const feed: PcmFeed = {
+        node,
+        stop() { stopped = true; node.port.onmessage = null; node.disconnect(); },
+        async restart() {
+            lastRestart = Date.now();
+            const r = await helperStart();
+            if (stopped) { if (r.ok) Native.clipAudioStop().catch(() => { }); return; } // Puffer inzwischen beendet
+            if (!r.ok) console.warn("[StickerCorner] Clip: Ton-Helfer startet nicht neu (" + r.reason + ")");
+        },
+    };
+    node.port.onmessage = () => {
+        if (stopped || inflight || Date.now() < pauseUntil) return;
+        inflight = true;
+        Native.clipAudioRead().then(d => {
+            if (stopped) return;
+            if (d === null) {
+                // Helfer beendet (Absturz o. Ä.): Stille, alle 10 s ein neuer Versuch
+                pauseUntil = Date.now() + 1000;
+                if (Date.now() - lastRestart > 10_000) feed.restart();
+                return;
+            }
+            if (!d.length) return;
+            const buf = d.byteOffset % 4 === 0 && d.byteLength === d.buffer.byteLength ? d.buffer as ArrayBuffer : d.slice().buffer as ArrayBuffer;
+            node.port.postMessage(buf, [buf]);
+        }).catch(() => { pauseUntil = Date.now() + 1000; }).finally(() => { inflight = false; });
+    };
+    return feed;
+}
+
 async function startRig(channelId: string) {
     if (rig || starting) return;
     starting = true;
@@ -187,6 +270,7 @@ async function startRig(channelId: string) {
     // Während der awaits kann der Call verlassen/gewechselt oder Clips ausgeschaltet werden → dann nichts anlegen
     const stale = () => gen !== rigGen || wantedChannel() !== channelId;
     let ctx: AudioContext | null = null, capture: MediaStream | null = null, mic: MediaStream | null = null;
+    let pcm: PcmFeed | null = null, helperStarted = false;
     let aborted = false;
     try {
         const check = await Native.vcCheck();
@@ -195,8 +279,32 @@ async function startRig(channelId: string) {
 
         ctx = new AudioContext({ sampleRate: 48000 });
         const dest = ctx.createMediaStreamDestination();
-        [capture, mic] = await Promise.all([openCapture(), openMic()]);
+        // Windows: zuerst der Ton-Helfer – klappt er, fragt openCapture nur das Bild an. Sonst (zu altes Windows,
+        // Hash falsch, Start scheitert) wie bisher Desktop-Loopback des Standardgeräts. Mac: unverändert, kein Helfer.
+        let helperOk = false;
+        if (isWin()) {
+            helperStarted = true;
+            const h = await helperStart();
+            if (stale()) { aborted = true; return; }
+            if (h.ok) helperOk = true;
+            else warnHelper(h.reason);
+        }
+        [capture, mic] = await Promise.all([openCapture(!helperOk), openMic()]);
         if (stale()) { aborted = true; return; }
+        if (helperOk) {
+            try {
+                pcm = await openPcmFeed(ctx);
+                pcm.node.connect(dest);
+            } catch (e) {
+                // Worklet ließ sich nicht laden: Helfer aus, Bild neu mit Desktop-Ton anfragen
+                console.warn("[StickerCorner] Clip: Worklet für den Ton-Helfer:", e);
+                pcm?.stop(); pcm = null;
+                Native.clipAudioStop().catch(() => { });
+                capture?.getTracks().forEach(t => t.stop());
+                capture = await openCapture(true);
+            }
+            if (stale()) { aborted = true; return; }
+        }
 
         const sys = capture?.getAudioTracks()[0];
         if (sys) ctx.createMediaStreamSource(new MediaStream([sys])).connect(dest);
@@ -232,7 +340,7 @@ async function startRig(channelId: string) {
         }
 
         const audio = dest.stream.getAudioTracks()[0];
-        const r: Rig = { channelId, ctx, dest, capture, mic, placeholder: null, stopGate, ring: null as any };
+        const r: Rig = { channelId, ctx, dest, capture, mic, placeholder: null, stopGate, pcm, ring: null as any };
         r.ring = new ClipRing({
             getStream: () => new MediaStream([videoTrack(r), audio]),
             keepMs: seconds() * 1000 + 1000,
@@ -243,7 +351,7 @@ async function startRig(channelId: string) {
         r.ring.start();
         rig = r;
 
-        if (!sys && !warnedAudio) { warnedAudio = true; note(TXT.running(), TXT.runningText() + " " + TXT.noSystemAudio(), "info", { ms: 12000 }); }
+        if (!sys && !pcm && !warnedAudio) { warnedAudio = true; note(TXT.running(), TXT.runningText() + " " + TXT.noSystemAudio(), "info", { ms: 12000 }); }
         else note(TXT.running(), TXT.runningText(), "info", { ms: 7000 });
     } catch (e) {
         aborted = true;
@@ -251,6 +359,8 @@ async function startRig(channelId: string) {
     } finally {
         starting = false;
         if (aborted) {
+            pcm?.stop();
+            if (helperStarted) Native.clipAudioStop().catch(() => { });
             for (const s of [capture, mic]) s?.getTracks().forEach(t => t.stop());
             ctx?.close().catch(() => { });
             if (gen !== rigGen) setTimeout(tick, 0); // neuer Stand (z. B. anderer Call): gleich neu prüfen
@@ -265,6 +375,7 @@ function stopRig() {
     if (!r) return;
     r.ring.stop();
     r.stopGate();
+    if (r.pcm) { r.pcm.stop(); Native.clipAudioStop().catch(() => { }); }
     for (const s of [r.capture, r.mic, r.placeholder]) s?.getTracks().forEach(t => t.stop());
     r.ctx.close().catch(() => { });
 }
@@ -476,6 +587,7 @@ export function startClips() {
             hotkeyDebounce = setTimeout(() => { hotkeyDebounce = null; hotkeyLoop(); }, 1200);
             return;
         }
+        if (key === "clipMusic") { rig?.pcm?.restart(); return; } // nur den Ton-Helfer mit neuer Ausschlussliste starten, Puffer bleibt
         if (key === "clipSeconds") { rig?.ring.setKeepMs(seconds() * 1000 + 1000); return; } // Länge gilt beim nächsten Speichern
         refresh();
     });

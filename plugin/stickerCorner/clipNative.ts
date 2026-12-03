@@ -2,17 +2,21 @@
  * Clip-Knopf im Sticker Corner – Hauptprozess-Teil.
  * 1. Fenster-Quelle: die ID des eigenen Discord-Fensters für die Bildschirmaufnahme (ohne Auswahlfenster).
  * 2. Hotkey: global über Electron globalShortcut, auch wenn Discord im Hintergrund ist (Spiel läuft).
- * 3. Bauen: die Ringpuffer-Stücke (WebM aus dem MediaRecorder) zu einem MP4 zusammensetzen,
+ * 3. Ton (nur Windows): vos-clip-audio.exe nimmt Discords Prozessbaum und alle anderen Programme per Prozess-Loopback
+ *    auf, egal auf welches Ausgabegerät sie spielen (Quelltext tools/clipAudio). Der Renderer holt das PCM mit clipAudioRead.
+ * 4. Bauen: die Ringpuffer-Stücke (WebM aus dem MediaRecorder) zu einem MP4 zusammensetzen,
  *    auf die letzten N Sekunden kürzen, alle Stücke auf eine Größe bringen (Lanczos), H.264 + AAC.
  *    Zu groß ohne Nitro → danach im Renderer über VosCompressor (vcStart) verkleinern.
  */
 
-import { spawn } from "child_process";
+import { ChildProcess, spawn } from "child_process";
+import { createHash } from "crypto";
 import { BrowserWindow, desktopCapturer, globalShortcut, IpcMainInvokeEvent, screen } from "electron";
-import { mkdtemp, readFile, rm, stat, writeFile } from "fs/promises";
-import { tmpdir } from "os";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, unlink, writeFile } from "fs/promises";
+import { homedir, tmpdir } from "os";
 import { join } from "path";
 
+import { CLIP_AUDIO_EXE_B64, CLIP_AUDIO_EXE_SHA256 } from "./clipAudioBin";
 import { encoder, env, ffmpeg } from "./vosCompressorNative";
 
 // ---- Fenster-Quelle ----
@@ -156,4 +160,171 @@ export async function clipRead(_: IpcMainInvokeEvent): Promise<Uint8Array | null
 
 export async function clipCleanup(_: IpcMainInvokeEvent) {
     if (lastDir) { await rm(lastDir, { recursive: true, force: true }).catch(() => { }); lastDir = null; }
+}
+
+// ---- Ton-Helfer vos-clip-audio.exe (nur Windows) ----
+// Vertrag (tools/clipAudio/README.md): stdout = roh f32le, 48000 Hz, Stereo, durchgehend (auch Stille);
+// stderr-Zeilen "ready" / "add <pid> <exe>" / "remove <pid>" / "error <text>"; Ende, wenn stdin zugeht; Exit 2 = Windows zu alt.
+
+/**
+ * Musik-Programme, die ohne Einstellung „Musik im Clip“ draußen bleiben (Exe-Name, Groß/Klein egal).
+ * Spotify aus dem Microsoft Store heißt ebenfalls Spotify.exe. VLC bewusst nicht: spielt auch Videos.
+ */
+export const CLIP_MUSIC_EXES = [
+    "spotify.exe", "itunes.exe", "applemusic.exe", "tidal.exe", "deezer.exe", "amazon music.exe",
+    "foobar2000.exe", "musicbee.exe", "aimp.exe", "winamp.exe", "youtube music.exe", "youtube music desktop app.exe", "cider.exe",
+];
+
+const AUDIO_BYTES_PER_SEC = 48000 * 2 * 4;
+/** Höchstens 2 s puffern: liest der Renderer nicht (hängt), wird das Älteste verworfen statt endlos Speicher zu belegen */
+const AUDIO_MAX_BYTES = AUDIO_BYTES_PER_SEC * 2;
+
+export type ClipAudioReason = "mac" | "old" | "hash" | "failed";
+export interface ClipAudioStartResult { ok: boolean; reason?: ClipAudioReason; }
+
+let audioProc: ChildProcess | null = null;
+/** zählt bei jedem Stopp hoch: ein Start, der noch auf die Hash-Prüfung wartet, startet dann nichts mehr (kein verwaister Helfer) */
+let audioGen = 0;
+let audioChunks: Buffer[] = [];
+let audioBytes = 0;
+/** Gerade aufgenommene Programme (aus den stderr-Zeilen "add"/"remove") – zur Fehlersuche und für den Test */
+const audioSources = new Map<number, string>();
+export const clipAudioSources = () => new Map(audioSources);
+
+/** Ablage der exe; der Hash-Anfang im Namen trennt Versionen (eine laufende alte exe blockiert so nie das Schreiben der neuen) */
+export function clipAudioExePath() {
+    const base = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+    return join(base, "VosStickerCorner", "bin", "vos-clip-audio-" + CLIP_AUDIO_EXE_SHA256.slice(0, 8) + ".exe");
+}
+
+const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+async function fileHash(p: string): Promise<string | null> {
+    try { return sha256(await readFile(p)); } catch { return null; }
+}
+
+/**
+ * Liefert den Pfad einer exe, deren SHA-256 genau CLIP_AUDIO_EXE_SHA256 ist – sonst null.
+ * Geprüft wird vor JEDEM Start (die Datei liegt in einem Ordner, in den jedes Programm des Nutzers schreiben kann).
+ * Falsch oder fehlend → aus dem Plugin neu schreiben (erst Temp-Datei, dann umbenennen) und noch einmal prüfen.
+ */
+export async function clipAudioEnsureExe(): Promise<string | null> {
+    const exe = clipAudioExePath();
+    if (await fileHash(exe) === CLIP_AUDIO_EXE_SHA256) return exe;
+    const data = Buffer.from(CLIP_AUDIO_EXE_B64, "base64");
+    if (sha256(data) !== CLIP_AUDIO_EXE_SHA256) { console.error("[StickerCorner] Clip-Ton: eingebaute exe passt nicht zum Hash"); return null; }
+    const dir = join(exe, "..");
+    try {
+        await mkdir(dir, { recursive: true });
+        const tmp = exe + ".tmp-" + process.pid;
+        await writeFile(tmp, data);
+        await unlink(exe).catch(() => { });
+        await rename(tmp, exe);
+    } catch (e: any) {
+        console.error("[StickerCorner] Clip-Ton: exe schreiben:", e?.message ?? e);
+    }
+    if (await fileHash(exe) !== CLIP_AUDIO_EXE_SHA256) {
+        console.error("[StickerCorner] Clip-Ton: Hash der exe stimmt nicht – Helfer wird nicht gestartet:", exe);
+        return null;
+    }
+    // ältere Versionen aufräumen (laufen sie noch, schlägt das Löschen still fehl)
+    readdir(dir).then(names => names.filter(n => /^vos-clip-audio-[0-9a-f]{8}\.exe(\.tmp-\d+)?$/.test(n) && join(dir, n) !== exe)
+        .forEach(n => unlink(join(dir, n)).catch(() => { }))).catch(() => { });
+    return exe;
+}
+
+/**
+ * Startet den Ton-Helfer (ein laufender wird vorher beendet). Wartet auf "ready" (höchstens 8 s).
+ * music=false → Musik-Programme (CLIP_MUSIC_EXES) bleiben draußen. Fehlschlag → Renderer nimmt den alten Weg (Desktop-Loopback).
+ */
+export async function clipAudioStart(_: IpcMainInvokeEvent | null, opts: { music: boolean; }): Promise<ClipAudioStartResult> {
+    if (process.platform !== "win32") return { ok: false, reason: "mac" };
+    clipAudioStop();
+    const gen = audioGen;
+    const exe = await clipAudioEnsureExe();
+    if (gen !== audioGen) return { ok: false, reason: "failed" }; // inzwischen gestoppt oder neu gestartet
+    if (!exe) return { ok: false, reason: "hash" };
+    const args = ["--include-tree", String(process.pid), "--others", "on"];
+    if (!opts?.music) args.push("--exclude-exe", CLIP_MUSIC_EXES.join(","));
+    let proc: ChildProcess;
+    try {
+        proc = spawn(exe, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    } catch (e: any) {
+        console.error("[StickerCorner] Clip-Ton: Start:", e?.message ?? e);
+        return { ok: false, reason: "failed" };
+    }
+    audioProc = proc;
+    audioChunks = []; audioBytes = 0; audioSources.clear();
+    proc.stdin!.on("error", () => { });
+    proc.stdout!.on("data", (b: Buffer) => {
+        if (audioProc !== proc) return;
+        audioChunks.push(b); audioBytes += b.length;
+        // Überlauf: Ältestes verwerfen, in ganzen Stereo-Bildern (8 Byte), damit links/rechts nicht vertauschen
+        let over = audioBytes - AUDIO_MAX_BYTES;
+        if (over > 0) {
+            over = Math.ceil(over / 8) * 8;
+            while (over > 0 && audioChunks.length) {
+                const c = audioChunks[0];
+                if (c.length <= over) { audioChunks.shift(); audioBytes -= c.length; over -= c.length; }
+                else { audioChunks[0] = c.subarray(over); audioBytes -= over; over = 0; }
+            }
+        }
+    });
+    let ready = false, err = "";
+    const result = new Promise<ClipAudioStartResult>(resolve => {
+        let buf = "";
+        const timer = setTimeout(() => { if (!ready) { console.error("[StickerCorner] Clip-Ton: kein ready nach 8 s", err); stopProc(proc); resolve({ ok: false, reason: "failed" }); } }, 8000);
+        proc.stderr!.on("data", d => {
+            buf += d;
+            let i;
+            while ((i = buf.indexOf("\n")) >= 0) {
+                const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+                if (line === "ready" && !ready) { ready = true; clearTimeout(timer); resolve({ ok: true }); }
+                else if (line.startsWith("error")) { err = line; console.warn("[StickerCorner] Clip-Ton:", line); }
+                else if (audioProc === proc) {
+                    const m = /^(add|remove) (\d+)(?: (.+))?$/.exec(line);
+                    if (m?.[1] === "add") audioSources.set(Number(m[2]), m[3] ?? "");
+                    else if (m) audioSources.delete(Number(m[2]));
+                }
+            }
+        });
+        proc.on("error", e => { clearTimeout(timer); if (audioProc === proc) audioProc = null; console.error("[StickerCorner] Clip-Ton:", e?.message ?? e); resolve({ ok: false, reason: "failed" }); });
+        proc.on("exit", code => {
+            clearTimeout(timer);
+            if (audioProc === proc) audioProc = null;
+            if (!ready) resolve({ ok: false, reason: code === 2 ? "old" : "failed" });
+            else if (code) console.warn("[StickerCorner] Clip-Ton: Helfer beendet mit Code", code, err);
+        });
+    });
+    return result;
+}
+
+/**
+ * Alles seit dem letzten Aufruf gesammelte PCM (f32le, 48 kHz, Stereo; höchstens 2 s), in ganzen Stereo-Bildern.
+ * null = Helfer läuft nicht (beendet oder nie gestartet).
+ */
+export function clipAudioRead(_?: IpcMainInvokeEvent): Uint8Array | null {
+    if (!audioProc && !audioBytes) return null;
+    const all = audioChunks.length === 1 ? audioChunks[0] : Buffer.concat(audioChunks, audioBytes);
+    const n = Math.floor(all.length / 8) * 8;
+    const rest = all.subarray(n);
+    audioChunks = rest.length ? [Buffer.from(rest)] : [];
+    audioBytes = rest.length;
+    // eigene Kopie: Buffer aus Node teilen sich sonst einen großen Speicherblock, IPC würde mehr als nötig kopieren
+    return new Uint8Array(all.subarray(0, n));
+}
+
+function stopProc(p: ChildProcess) {
+    try { p.stdin?.end(); } catch { }
+    // Helfer endet nach stdin-Ende in wenigen ms (gemessen 2–4 ms); hängt er doch, nach 1 s hart beenden
+    const t = setTimeout(() => { try { p.kill(); } catch { } }, 1000);
+    p.once("exit", () => clearTimeout(t));
+}
+
+/** Helfer beenden und Puffer leeren. Endet Discord, geht stdin zu und der Helfer endet von selbst. */
+export function clipAudioStop(_?: IpcMainInvokeEvent) {
+    const p = audioProc;
+    audioProc = null;
+    audioGen++;
+    audioChunks = []; audioBytes = 0; audioSources.clear();
+    if (p) stopProc(p);
 }

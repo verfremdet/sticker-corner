@@ -41,3 +41,27 @@ Weitere Ergebnisse:
 8. **Weitere Randfälle:** Eine PID, die es nicht gibt, ergibt `ready` und Stille, keinen falschen Exit 2. Bei unbekanntem Argument oder fehlendem `--include-tree` endet der Helfer mit Code 1 und einer `error`-Zeile.
 
 Nicht prüfbar auf diesem PC: Exit 2 auf Windows älter als Build 19041. Der Code fragt dafür `RtlGetVersion` ab und meldet zusätzlich Exit 2, wenn schon die erste Aktivierung des Prozess-Loopbacks scheitert.
+
+## Einbau ins Plugin (Hauptprozess und Worklet)
+
+```
+cd tools/clipAudio && cargo build --release --locked --target x86_64-pc-windows-msvc --bin clip-test-tone   # nur der Testton
+node tests/clipAudio/native.test.mjs <Vencord-Ordner mit node_modules>     # etwa 45 s, Exit 0 = bestanden (--no-e2e: ohne echten Ton)
+node tests/clipAudio/worklet.test.mjs <Vencord-Ordner mit node_modules>    # Jitter-Puffer, 10 s
+```
+
+- **native.test.mjs** prüft `clipAudioStart`/`clipAudioRead`/`clipAudioStop` aus `plugin/stickerCorner/clipNative.ts`: Argumente und Musikliste, Exit 2 → `old`, exe-Ablage mit SHA-256 (manipulierte Datei wird ersetzt; lässt sie sich nicht ersetzen → `hash`, kein Start), PCM-Strom und 2-s-Kappung, Stop beendet den Prozess. Ende-zu-Ende läuft `clipNative` in einem eigenen Node-Prozess (`e2e-host.mjs`), der Discord darstellt; die Testtöne laufen daneben, nicht in seinem Baum.
+- **worklet.test.mjs** spielt den Worklet-Text aus `clipAudioWorklet.ts` mit nachgebautem `AudioWorkletProcessor` durch: lückenlos, Hänger des Renderers, Uhren-Abweichung, riesige Stücke.
+
+### Ergebnis vom 03.12.2026 (Helfer 60b8d3a0…2f14)
+
+| Fall | A 440 Hz, Nicht-Standard-Gerät | B 1000 Hz, spotify.exe | aufgenommene Programme |
+|---|---|---|---|
+| Referenz: music=false, ohne Ton B | −20,0 dBFS | −80,1 dBFS (Grundrauschen anderer Programme) | 8, ohne spotify.exe |
+| music=false (Standard) | **−20,4** ✓ drin | **−53,0** ✓ raus | 8, ohne spotify.exe |
+| music=true | **−20,0** ✓ drin | **−20,0** ✓ drin | 10, mit spotify.exe |
+
+- In vier Läufen lag B bei music=false zwischen −53 und −80 dBFS, die Referenz ohne Ton B zwischen −74 und −86. Das ist kein Leck: spotify.exe stand in keinem Lauf in der Quellenliste, und eine Einzelaufnahme jeder Quelle bei laufendem Ton B ergab höchstens −96,7 dBFS bei 1000 Hz. Der Rest kommt von Programmen, die gerade Ton machen (vos capture.exe, RMS −40 dBFS). Darum prüft der Test die Quellenliste und „mindestens 30 dB unter music=true“, keine feste Schwelle.
+
+- Ton A lief auf „Steam Streaming Speakers“, Standardgerät war „System (TC-HELICON GoXLR)“. Strom über `clipAudioRead` alle 40 ms: 384 073–384 776 Byte/s (Soll 384 000).
+- Verzögerung Tonstart (Kind des Discord-Prozesses) → PCM im Renderer: 126–173 ms, Mittel 143 ms (darin ~33 ms Windows-Ausgabeweg und 100 ms fester Nachlauf des Helfers). Das Worklet hält danach genau 150 ms (worklet.test: 153 ms) → zusammen ≈ 255 ms hinter dem Hören, das Mikrofon liegt 250 ms + Eingabepuffer hinter dem Sprechen.

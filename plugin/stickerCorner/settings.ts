@@ -102,6 +102,12 @@ export const settings = definePluginSettings({
         ],
         onChange: () => clipSettingChanged("clipVideo"),
     },
+    clipMusic: {
+        type: OptionType.BOOLEAN,
+        description: "🎵 Music in clips (Spotify, Apple Music, TIDAL, Deezer …) – Windows only. Off: everything else on the PC is recorded, music apps are left out / Musik (Spotify u. ä.) im Clip – nur Windows. Aus: alles andere am PC wird aufgenommen, Musik-Programme bleiben draußen",
+        default: false,
+        onChange: () => clipSettingChanged("clipMusic"),
+    },
     clipConsent: {
         type: OptionType.BOOLEAN,
         description: "Clip notice confirmed",
