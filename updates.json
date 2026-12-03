@@ -1,6 +1,20 @@
 {
-    "version": "1.19.2",
+    "version": "1.20.0",
     "news": [
+        {
+            "version": "1.20.0",
+            "date": "2026-12-03",
+            "items": {
+                "en": [
+                    "🔒 Secret chat: the new lock button in DMs and group DMs encrypts messages and attachments end-to-end between Sticker Corner users. Everyone else (and Discord) only sees gibberish, you see plain text with a lock",
+                    "The first click posts your key to the chat once; the others accept with one click. Right-click the lock for safety numbers to compare. If a key is missing, nothing is sent in the open – your text stays in the message box"
+                ],
+                "de": [
+                    "🔒 Geheimchat: Der neue Schloss-Knopf in DMs und Gruppen-DMs verschlüsselt Nachrichten und Anhänge Ende-zu-Ende zwischen Sticker-Corner-Nutzern. Alle anderen (und Discord) sehen nur Zeichensalat, du siehst Klartext mit Schloss",
+                    "Der erste Klick stellt deinen Schlüssel einmal in den Chat, die anderen nehmen mit einem Klick an. Rechtsklick auf das Schloss zeigt Sicherheitsnummern zum Vergleichen. Fehlt ein Schlüssel, geht nichts offen raus – dein Text bleibt im Eingabefeld"
+                ]
+            }
+        },
         {
             "version": "1.19.2",
             "date": "2026-12-03",

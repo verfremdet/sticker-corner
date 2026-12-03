@@ -7,6 +7,7 @@
 
 import "./style.css";
 
+import { addChatBarButton, removeChatBarButton } from "@api/ChatButtons";
 import ErrorBoundary from "@components/ErrorBoundary";
 import definePlugin from "@utils/types";
 import { Channel, Message } from "@vencord/discord-types";
@@ -23,6 +24,8 @@ import { settings } from "./settings";
 import { startSuggest, stopSuggest } from "./suggest";
 import { startAutoSteal, stopAutoSteal } from "./autoSteal";
 import { cl, StickerCornerPanel } from "./StickerCorner";
+import { handleSecretUpload, onSecretEdit, onSecretSend, startSecret, stopSecret } from "./secretChat";
+import { LockIcon, SecretAccessory, SecretBar, SecretChatButton } from "./secretChatUi";
 import { start, stop } from "./store";
 import { startUpdater, stopUpdater } from "./updater";
 import { isTeam, isTicket, startTickets, stopTickets } from "./tickets/store";
@@ -42,6 +45,13 @@ export default definePlugin({
     description: `Adds a “Sticker Corner” tab to the sticker picker: images from the sticker channel, sent with one click. Version ${VERSION}`,
     authors: [{ name: "verfremdet", id: 0n }],
     settings,
+    // Geheimchat: Klartext nach dem Entschlüsseln neu anzeigen (updateMessage)
+    dependencies: ["MessageUpdaterAPI", "ChatInputButtonAPI"],
+
+    // Geheimchat: im eingeschalteten Chat vor dem Senden/Bearbeiten verschlüsseln (Fehler → nicht senden)
+    onBeforeMessageSend: onSecretSend,
+    onBeforeMessageEdit: onSecretEdit,
+    renderMessageAccessory: props => <SecretAccessory message={props.message} channel={props.channel} />,
 
     chatBarButton: {
         icon: StickerCornerIcon,
@@ -105,7 +115,8 @@ export default definePlugin({
             find: "Unexpected mismatch between files and file metadata",
             replacement: {
                 match: /if\((\(0,\i\.\i\)\(\{files:(\i),guildId:\i\}\))\)return void/,
-                replace: "if($1&&$self.compressTooLarge($2,arguments))return;if($1)return void"
+                // danach Geheimchat: Dateien erst verschlüsseln (läuft auch für die von VosCompressor verkleinerten)
+                replace: "if($1&&$self.compressTooLarge($2,arguments))return;if($self.secretUpload($2,arguments))return;if($1)return void"
             }
         }
     ],
@@ -115,10 +126,19 @@ export default definePlugin({
         return handleTooLarge(files, args);
     },
 
+    secretUpload(files: File[], args: IArguments) {
+        try { return handleSecretUpload(files, args); } catch (e) { console.error("[StickerCorner] Geheimchat-Upload:", e); return false; }
+    },
+
     addTicketBar(stacked: ReactNode[], channel: Channel, type: any) {
         try {
             // only the normal message box (not threads/edit), only in tickets, only for the team
             if (type?.analyticsName !== "normal") return;
+            stacked.unshift(
+                <ErrorBoundary key="vc-sc-secret" noop>
+                    <SecretBar channel={channel} />
+                </ErrorBoundary>
+            );
             if (settings.store.fitsBar) stacked.unshift(
                 <ErrorBoundary key="vc-sc-fits" noop>
                     <FitsBar channel={channel} />
@@ -179,6 +199,8 @@ export default definePlugin({
         startAutoSteal();
         startClips();
         startVoiceFx();
+        startSecret();
+        addChatBarButton("StickerCornerSecretChat", SecretChatButton, LockIcon);
     },
     stop() {
         stop();
@@ -188,5 +210,7 @@ export default definePlugin({
         stopAutoSteal();
         stopClips();
         stopVoiceFx();
+        stopSecret();
+        removeChatBarButton("StickerCornerSecretChat");
     },
 });

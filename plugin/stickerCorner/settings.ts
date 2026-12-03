@@ -126,6 +126,11 @@ export const settings = definePluginSettings({
         default: "",
         hidden: true,
     },
+    secretChat: {
+        type: OptionType.BOOLEAN,
+        description: "🔒 Secret chat: lock button in DMs – messages and attachments end-to-end encrypted between Sticker Corner users / Geheimchat: Schloss-Knopf in DMs – Nachrichten und Anhänge Ende-zu-Ende verschlüsselt zwischen Sticker-Corner-Nutzern",
+        default: true,
+    },
     sounds: {
         type: OptionType.BOOLEAN,
         description: "Sounds (slot machine, ticket helper) / Klänge",

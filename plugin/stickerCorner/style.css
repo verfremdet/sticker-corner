@@ -2065,3 +2065,88 @@
 .vc-sc-vfx-button-on svg {
     color: #a594ff !important;
 }
+
+
+/* ---------- Geheimchat ---------- */
+.vc-sc-secret-button { display: block; }
+.vc-sc-secret-button-on { color: #8e7cff; }
+
+.vc-sc-secret-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 0;
+    background: var(--background-surface-high, var(--background-secondary-alt, #2b2d31));
+    border-left: 3px solid #8e7cff;
+    border-bottom: 1px solid var(--background-mod-subtle, rgb(255 255 255 / 6%));
+    font-size: 12px;
+    color: var(--text-default, #dbdee1);
+}
+.vc-sc-secret-bar-wait { border-left-color: var(--status-warning, #f0b232); }
+.vc-sc-secret-bar-icon { flex: none; color: #8e7cff; }
+.vc-sc-secret-bar-wait .vc-sc-secret-bar-icon { color: var(--status-warning, #f0b232); }
+.vc-sc-secret-bar-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.vc-sc-secret-bar-link {
+    flex: none;
+    padding: 2px 8px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-link, #00a8fc);
+    font-size: 12px;
+    cursor: pointer;
+}
+.vc-sc-secret-bar-link:hover { background: var(--background-mod-subtle, rgb(255 255 255 / 8%)); }
+
+/* Chiffrat im Nachrichtentext ausblenden, solange es dasteht – der Klartext bzw. Grund steht im Zubehör darunter */
+li[id^="chat-messages-"]:has(.vc-sc-secret-hide) [id^="message-content-"] { display: none; }
+/* den rohen .sc1-Anhang ausblenden, sobald die entschlüsselte Fassung darunter steht */
+li[id^="chat-messages-"]:has(.vc-sc-secret-file) [class*="mosaicItem"]:has(a[href*=".sc1"]),
+li[id^="chat-messages-"]:has(.vc-sc-secret-file) [class*="messageAttachment"]:has(a[href*=".sc1"]) { display: none; }
+
+.vc-sc-secret-acc { display: flex; flex-direction: column; gap: 4px; }
+.vc-sc-secret-plain {
+    color: var(--text-default, var(--text-normal, #dbdee1));
+    font-size: 1rem;
+    line-height: 1.375rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    opacity: 0.6;
+}
+.vc-sc-secret-line {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--text-muted, #949ba4);
+}
+.vc-sc-secret-line svg { flex: none; color: #8e7cff; }
+.vc-sc-secret-fail svg { color: var(--status-warning, #f0b232); }
+.vc-sc-secret-fail span { color: var(--text-default, #dbdee1); }
+.vc-sc-secret-accept {
+    margin-left: 6px;
+    padding: 2px 10px;
+    border: 0;
+    border-radius: 0;
+    background: #8e7cff;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+}
+.vc-sc-secret-accept:hover { background: #7a67f5; text-decoration: none; }
+.vc-sc-secret-file { display: flex; flex-direction: column; gap: 4px; max-width: 420px; }
+.vc-sc-secret-media { display: block; max-width: 100%; max-height: 350px; border-radius: 0; object-fit: contain; background: var(--background-secondary, #2b2d31); }
+.vc-sc-secret-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+.vc-sc-secret-safety { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 8px; color: var(--text-default, #dbdee1); }
+.vc-sc-secret-safety-intro { font-size: 14px; line-height: 1.45; }
+.vc-sc-secret-person { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-left: 3px solid #8e7cff; background: var(--background-secondary, rgb(255 255 255 / 4%)); }
+.vc-sc-secret-person-name { font-weight: 700; font-size: 14px; color: var(--text-strong, var(--header-primary, #f2f3f5)); }
+.vc-sc-secret-dev { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; font-size: 13px; }
+.vc-sc-secret-dev-label { color: var(--text-muted, #949ba4); }
+.vc-sc-secret-fp { font-family: var(--font-code, monospace); font-size: 14px; letter-spacing: 0.5px; color: var(--text-strong, #f2f3f5); }
+.vc-sc-secret-dev-none { font-size: 13px; color: var(--status-warning, #f0b232); }
