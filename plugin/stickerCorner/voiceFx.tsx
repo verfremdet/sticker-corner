@@ -86,6 +86,9 @@ const TXT = {
         ? "Das Setup wurde geschlossen, ohne VB-CABLE zu installieren. Zum Installieren im Setup auf „Install Driver“ klicken."
         : "The setup was closed without installing VB-CABLE. To install, click “Install Driver” in the setup.",
     retry: () => de() ? "Nochmal installieren" : "Install again",
+    arm: () => de()
+        ? "Auf Windows 10 für ARM lässt sich VB-CABLE nicht installieren (das Setup braucht die x64-Emulation von Windows 11). Mit Windows 11 geht es mit einem Klick."
+        : "VB-CABLE can't be installed on Windows 10 for ARM (the setup needs Windows 11's x64 emulation). On Windows 11 it works with one click.",
     signature: () => de() ? "Das heruntergeladene Setup war nicht von VB-Audio signiert und wurde nicht gestartet." : "The downloaded setup wasn't signed by VB-Audio and was not started.",
     micGone: () => de() ? "Dein Mikrofon ist weg (abgesteckt?). Discord nimmt wieder dein vorheriges Mikrofon." : "Your microphone is gone (unplugged?). Discord uses your previous microphone again.",
 };
@@ -386,7 +389,7 @@ function askCable() {
                     note(TXT.error(), TXT.notInstalled(), "error", { action: { ...install, label: TXT.retry() } });
                     return;
                 }
-                const msg = r.error === "cancelled" ? TXT.cancelled() : r.error === "signature" ? TXT.signature() : TXT.failed();
+                const msg = r.error === "cancelled" ? TXT.cancelled() : r.error === "signature" ? TXT.signature() : r.error === "arm" ? TXT.arm() : TXT.failed();
                 note(TXT.error(), msg, "error", { ms: 12000 });
                 return;
             }

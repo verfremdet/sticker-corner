@@ -40,23 +40,47 @@ async function cablePresent(): Promise<boolean | null> {
     }
 }
 
-export type CableResult = { ok: true; already?: boolean; } | { ok: false; error: "platform" | "busy" | "download" | "signature" | "cancelled" | "notInstalled" | "failed"; };
+/**
+ * Welches Setup: nach der Architektur von Windows, nicht von Discord (process.arch). Ein 32-bit-Discord auf 64-bit-Windows
+ * braucht das x64-Setup (VBCABLE_Setup.exe „will do nothing on 64 bit O/S“, readme). Pack46 bringt den ARM64-Treiber
+ * mit (vbaudio_cable64arm_win10.sys, Abschnitt NTARM64 der inf); installiert wird er vom x64-Setup – das läuft auf ARM64
+ * nur unter Windows 11 (x64-Emulation, ab Build 22000). Windows 10 auf ARM → klare Meldung statt eines Setups, das nicht startet.
+ */
+async function pickSetup(): Promise<string | "arm10"> {
+    let arch = "", build = 0;
+    try {
+        const { stdout } = await ps("$e = Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment'; '' + $e.PROCESSOR_ARCHITECTURE + '|' + [Environment]::OSVersion.Version.Build", 60_000);
+        const [a, b] = stdout.trim().split("|");
+        arch = (a ?? "").toUpperCase(); build = parseInt(b ?? "", 10) || 0;
+    } catch (e: any) {
+        console.error("[StickerCorner] Stimmverzerrer: Windows-Architektur:", e?.message ?? e);
+    }
+    if (!arch) arch = process.env.PROCESSOR_ARCHITEW6432 ? "AMD64" : process.arch === "ia32" ? "X86" : process.arch === "arm64" ? "ARM64" : "AMD64";
+    if (arch === "X86") return "VBCABLE_Setup.exe";
+    if (arch === "ARM64" && build && build < 22000) return "arm10";
+    return "VBCABLE_Setup_x64.exe";
+}
+
+export type CableResult = { ok: true; already?: boolean; } | { ok: false; error: "platform" | "busy" | "arm" | "download" | "signature" | "cancelled" | "notInstalled" | "failed"; };
 
 export async function vfxInstallCable(): Promise<CableResult> {
     if (process.platform !== "win32") return { ok: false, error: "platform" };
     if (installing) return { ok: false, error: "busy" };
     installing = true;
-    // Schon installiert (nur noch nicht sichtbar, meist fehlt der Neustart) → kein zweites Setup
-    if (await cablePresent()) { installing = false; return { ok: true, already: true }; }
-    const dir = await mkdtemp(join(tmpdir(), "sc-vbcable-"));
+    let dir: string | null = null;
     try {
+        // Schon installiert (nur noch nicht sichtbar, meist fehlt der Neustart) → kein zweites Setup
+        if (await cablePresent()) return { ok: true, already: true };
+        const setupName = await pickSetup();
+        if (setupName === "arm10") return { ok: false, error: "arm" };
+        dir = await mkdtemp(join(tmpdir(), "sc-vbcable-"));
         const res = await fetch(CABLE_URL);
         if (!res.ok) return { ok: false, error: "download" };
         const zip = join(dir, "vbcable.zip");
         await writeFile(zip, new Uint8Array(await res.arrayBuffer()));
         const out = join(dir, "x");
         await ps("Expand-Archive -LiteralPath " + q(zip) + " -DestinationPath " + q(out) + " -Force");
-        const setup = join(out, process.arch === "ia32" ? "VBCABLE_Setup.exe" : "VBCABLE_Setup_x64.exe");
+        const setup = join(out, setupName);
         const { stdout } = await ps("$s = Get-AuthenticodeSignature -LiteralPath " + q(setup) + "; '' + $s.Status + '|' + $s.SignerCertificate.Subject");
         const [status, subject = ""] = stdout.trim().split("|");
         if (status !== "Valid" || !subject.includes(SIGNER)) {
@@ -76,7 +100,8 @@ export async function vfxInstallCable(): Promise<CableResult> {
         console.error("[StickerCorner] Stimmverzerrer: VB-CABLE-Installation:", e?.message ?? e);
         return { ok: false, error: "failed" };
     } finally {
+        // Sperre immer lösen – auch wenn schon mkdtemp oder die Abfrage wirft
         installing = false;
-        rm(dir, { recursive: true, force: true }).catch(() => { });
+        if (dir) rm(dir, { recursive: true, force: true }).catch(() => { });
     }
 }

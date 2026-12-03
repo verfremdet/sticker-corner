@@ -68,7 +68,7 @@ export function createVoiceFx(sr) {
                 diff[t] = run > 0 ? d * t / run : 1;
             }
             for (let t = TAU_MIN; t < TAU_MAX; t++) {
-                if (diff[t] < 0.15) { while (t + 1 < TAU_MAX && diff[t + 1] < diff[t]) t++; best = t; break; }
+                if (diff[t] < 0.12) { while (t + 1 < TAU_MAX && diff[t + 1] < diff[t]) t++; best = t; break; }
             }
             if (best < 0) {
                 let m = 1;
@@ -248,7 +248,14 @@ export function createVoiceFx(sr) {
         }
     }
 
-    function synth(tEnd) {
+    /**
+     * Körner bis Blockende setzen. tStart = erstes Sample dieses Blocks; alles davor ist schon ausgegeben. Ein Korn, das
+     * dorthin reichen würde, landete im Ringpuffer und käme ~341 ms später als Geister-Klick heraus. Das passiert, wenn
+     * sich zwischen zwei Blöcken die Einordnung ändert (neue Marke: stimmlos → stimmhaft, längeres Korn) oder nach dem
+     * Umschalten (nextC = Blockende). Dann wandert das Korn nach hinten, bis es ganz in noch offenen Samples liegt –
+     * nicht abschneiden, ein halbes Fenster klickt selbst.
+     */
+    function synth(tStart, tEnd) {
         if (nextC < 0) nextC = tEnd;
         for (let guard = 0; guard < 256; guard++) {
             const c = nextC;
@@ -258,11 +265,13 @@ export function createVoiceFx(sr) {
             if (k >= 0 && P > 0 && Math.abs(m - c) <= 0.6 * P) {
                 // stimmhaft: Korn um die Marke, Abstand der Körner bestimmt die neue Tonhöhe
                 const f = cfg.formant;
-                // Abstand aus geglätteter Periode: Zittern der Marken würde sonst als Rauigkeit hörbar
-                const hp = hopP > 0 && Math.abs(P / hopP - 1) < 0.2 ? hopP + (P - hopP) * 0.25 : P;
+                // Abstand aus geglätteter Periode: Zittern der Marken würde sonst als Rauigkeit hörbar. Stärker geglättet
+                // (0,15 statt 0,25, bis ±35 %) – helle Frauenstimmen bekamen sonst „Oink/Räuspern“ (earshot, 1.19.2)
+                const hp = hopP > 0 && Math.abs(P / hopP - 1) < 0.35 ? hopP + (P - hopP) * 0.15 : P;
                 const hop = cfg.fixedF0 > 0 ? sr / cfg.fixedF0 : hp / cfg.pitch;
                 // Korn höchstens so lang wie der Abstand: nie mehr als zwei Körner übereinander (sonst rau)
                 const h = Math.min(P, hop) / f;
+                if (c - h < tStart) { nextC = tStart + h; continue; }
                 if (c - h >= tEnd) return;
                 hopP = hp;
                 placeGrain(c, m, h, f);
@@ -270,6 +279,7 @@ export function createVoiceFx(sr) {
             } else {
                 // stimmlos (s, f, sch, Atem): unverändert durchreichen. Gestauchte Rausch-Körner im festen Takt
                 // würden sonst ein 200-Hz-Brummen erzeugen („Grunzen“).
+                if (c - UNV < tStart) { nextC = tStart + UNV; continue; }
                 if (c - UNV >= tEnd) return;
                 hopP = 0;
                 placeGrain(c, c, UNV, 1);
@@ -310,7 +320,7 @@ export function createVoiceFx(sr) {
 
         // 2. Pitch-Marken nachziehen, Körner bis Blockende setzen
         markUpTo(n - 2);
-        if (cfg.psola) synth(tEnd);
+        if (cfg.psola) synth(tStart, tEnd);
 
         // 3. Ausgeben
         for (let i = 0; i < L; i++) {

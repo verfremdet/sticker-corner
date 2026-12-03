@@ -1,0 +1,1 @@
+export const mkdtemp = async p => globalThis.__mkdtemp(p); export const rm = async () => {}; export const writeFile = async () => {};

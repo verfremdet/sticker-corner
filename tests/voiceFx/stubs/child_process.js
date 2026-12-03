@@ -1,0 +1,1 @@
+export function execFile(file, args, opts, cb) { Promise.resolve().then(() => globalThis.__ps(args[args.length - 1])).then(r => cb(null, { stdout: r ?? "", stderr: "" }), e => cb(e)); }

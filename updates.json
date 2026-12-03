@@ -1,6 +1,20 @@
 {
-    "version": "1.19.1",
+    "version": "1.19.2",
     "news": [
+        {
+            "version": "1.19.2",
+            "date": "2026-12-03",
+            "items": {
+                "en": [
+                    "🎙️ Voice changer: no more ghost clicks about a third of a second after a syllable starts, and high voices sound cleaner with Deep and High (less croaking)",
+                    "VB-CABLE: the right setup is chosen by your Windows version (also with 32-bit Discord and on Windows 11 for ARM). On Windows 10 for ARM a clear message explains why it doesn't work"
+                ],
+                "de": [
+                    "🎙️ Stimmverzerrer: Keine Geister-Klicks mehr etwa eine Drittelsekunde nach einem Silbenanfang, und helle Stimmen klingen bei Tief und Hoch sauberer (weniger Krächzen)",
+                    "VB-CABLE: Das passende Setup wird nach deinem Windows gewählt (auch mit 32-bit-Discord und auf Windows 11 für ARM). Auf Windows 10 für ARM erklärt eine klare Meldung, warum es nicht geht"
+                ]
+            }
+        },
         {
             "version": "1.19.1",
             "date": "2026-12-03",
