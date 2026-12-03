@@ -1947,3 +1947,114 @@
     font-size: 14px;
     line-height: 1.4;
 }
+
+
+/* ---------- Clip-Knopf: Meldung unten rechts (eckig, Hintergrund wie Discord, Status als Leiste links) ---------- */
+
+.vc-sc-clip-note {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    z-index: 10000;
+    display: flex;
+    align-items: stretch;
+    width: 380px;
+    max-width: calc(100vw - 48px);
+    border-radius: 0;
+    background: var(--background-floating, var(--background-base-lowest, #111214));
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
+    box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+    color: var(--text-default, var(--text-normal, #dbdee1));
+    font-family: var(--font-primary, "gg sans", sans-serif);
+}
+
+.vc-sc-clip-note-bar {
+    flex: none;
+    width: 4px;
+    background: #8e7cff;
+}
+
+.vc-sc-clip-note[data-tone="ok"] .vc-sc-clip-note-bar { background: var(--status-positive, #23a55a); }
+.vc-sc-clip-note[data-tone="error"] .vc-sc-clip-note-bar { background: var(--status-danger, #f23f43); }
+
+.vc-sc-clip-note-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 8px 12px 14px;
+}
+
+.vc-sc-clip-note-title {
+    font-weight: 700;
+    font-size: 14px;
+    color: var(--text-strong, var(--header-primary, #f2f3f5));
+}
+
+.vc-sc-clip-note-text {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--text-default, var(--text-normal, #dbdee1));
+    overflow-wrap: anywhere;
+}
+
+.vc-sc-clip-note-track {
+    height: 4px;
+    margin-top: 2px;
+    background: var(--background-mod-subtle, rgb(255 255 255 / 8%));
+}
+
+.vc-sc-clip-note-fill {
+    height: 100%;
+    background: #8e7cff;
+}
+
+.vc-sc-clip-note-button {
+    align-self: flex-start;
+    margin-top: 4px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 0;
+    background: #8e7cff;
+    color: #fff;
+    font-weight: 600;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.vc-sc-clip-note-button:hover { background: #7a67f5; }
+
+.vc-sc-clip-note-close {
+    flex: none;
+    align-self: flex-start;
+    margin: 8px 8px 0 0;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-muted, #949ba4);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.vc-sc-clip-note-close:hover { color: var(--text-strong, #f2f3f5); background: var(--background-mod-subtle, rgb(255 255 255 / 8%)); }
+
+.vc-sc-clip-consent {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 4px 0 8px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--text-default, var(--text-normal, #dbdee1));
+}
+
+.vc-sc-clip-consent p { margin: 0; }
+
+.vc-sc-clip-consent-law {
+    padding: 10px 12px;
+    border-left: 3px solid var(--status-warning, #f0b232);
+    background: var(--background-mod-subtle, rgb(255 255 255 / 4%));
+}

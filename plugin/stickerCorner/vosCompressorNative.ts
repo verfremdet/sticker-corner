@@ -29,7 +29,7 @@ const jobs = new Map<string, Job>();
 
 let envPromise: Promise<NodeJS.ProcessEnv> | undefined;
 /** macOS/Linux: aus dem Dock gestartet fehlt Homebrew im PATH – die üblichen Ordner anhängen */
-function env() {
+export function env() {
     return envPromise ??= (async () => {
         if (process.platform === "win32") return process.env;
         const dirs = ["/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".local", "bin"), "/usr/bin", "/bin"];
@@ -57,7 +57,7 @@ function candidates(): string[] {
 }
 
 let ffmpegPromise: Promise<string | null> | undefined;
-function ffmpeg() {
+export function ffmpeg() {
     return ffmpegPromise ??= (async () => {
         for (const c of candidates()) {
             if (c !== "ffmpeg" && !existsSync(c)) continue;
@@ -80,7 +80,7 @@ async function works(bin: string, enc: string) {
 
 let encoderPromise: Promise<string> | undefined;
 /** H.264, weil Discord das überall abspielt. Grafikkarte zuerst (wie VosCompressor), sonst libx264. */
-function encoder(bin: string) {
+export function encoder(bin: string) {
     return encoderPromise ??= (async () => {
         const gpu = process.platform === "darwin" ? ["h264_videotoolbox"] : ["h264_nvenc", "h264_qsv", "h264_amf"];
         for (const e of gpu) if (await works(bin, e)) return e;

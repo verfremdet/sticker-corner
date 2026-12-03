@@ -1,6 +1,20 @@
 {
-    "version": "1.17.0",
+    "version": "1.18.0",
     "news": [
+        {
+            "version": "1.18.0",
+            "date": "2026-12-03",
+            "items": {
+                "en": [
+                    "🎬 Clips: in a call, a hotkey (Alt+Shift+C, changeable) saves the last 30 seconds as a video and puts it into the message box – picture from the stream you're watching (otherwise your screen), the call's sound and your microphone while you talk. Press Enter to send",
+                    "Without Nitro the clip is automatically shrunk below 20 MB with VosCompressor. Off by default – turning it on shows a notice first, because the others' voices are recorded too. Needs ffmpeg (one click on Windows)"
+                ],
+                "de": [
+                    "🎬 Clips: Im Call speichert ein Hotkey (Alt+Shift+C, änderbar) die letzten 30 Sekunden als Video und legt es ins Eingabefeld – Bild vom angeschauten Stream (sonst dein Bildschirm), der Ton des Calls und dein Mikrofon, wenn du sprichst. Mit Enter senden",
+                    "Ohne Nitro wird der Clip automatisch mit VosCompressor unter 20 MB gebracht. Standardmäßig aus – beim Einschalten kommt erst ein Hinweis, weil die Stimmen der anderen mit aufgenommen werden. Braucht ffmpeg (unter Windows ein Klick)"
+                ]
+            }
+        },
         {
             "version": "1.17.0",
             "date": "2026-12-02",

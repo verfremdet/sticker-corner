@@ -23,7 +23,7 @@ const SizeLimits = mapMangledModuleLazy('location:"uploadSumTooLarge"', {
 });
 const BASE_LIMIT = 0x1400000;
 
-function limitFor(guildId: string | null | undefined) {
+export function limitFor(guildId: string | null | undefined) {
     try { return Math.max(BASE_LIMIT, SizeLimits.maxUpload(guildId ?? null) || 0); } catch { return BASE_LIMIT; }
 }
 

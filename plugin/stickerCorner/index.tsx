@@ -14,6 +14,7 @@ import { ChannelStore, ExpressionPickerStore } from "@webpack/common";
 import type { ComponentType, ReactNode } from "react";
 
 import { StickerCornerChatButton, StickerCornerIcon, VIEW } from "./chatButton";
+import { startClips, stopClips } from "./clip";
 import { FitsBar } from "./fitsBar";
 import { imageContextMenuPatch, messageContextMenuPatch } from "./contextMenu";
 import { t } from "./i18n";
@@ -159,6 +160,7 @@ export default definePlugin({
         startTickets();
         startSuggest();
         startAutoSteal();
+        startClips();
     },
     stop() {
         stop();
@@ -166,5 +168,6 @@ export default definePlugin({
         stopTickets();
         stopSuggest();
         stopAutoSteal();
+        stopClips();
     },
 });

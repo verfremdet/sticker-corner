@@ -13,6 +13,7 @@ import { homedir } from "os";
 import { join } from "path";
 import { promisify } from "util";
 
+import * as Clip from "./clipNative";
 import * as VC from "./vosCompressorNative";
 
 // Nur diese beiden Adressen darf das Plugin laden – sonst nichts.
@@ -50,6 +51,9 @@ export const vcStatus = (_: IpcMainInvokeEvent, id: string) => VC.vcStatus(id);
 export const vcResult = (_: IpcMainInvokeEvent, id: string) => VC.vcResult(id);
 export const vcCancel = (_: IpcMainInvokeEvent, id: string) => VC.vcCancel(id);
 export const vcInstallFfmpeg = (_: IpcMainInvokeEvent) => VC.vcInstallFfmpeg();
+
+// Clip-Knopf: letzte 30 s aus Call/Stream (Logik in clipNative.ts)
+export const { clipSource, clipHotkeySet, clipHotkeyWait, clipBuild, clipRead, clipCleanup } = Clip;
 
 const exists = (p: string) => stat(p).then(() => true, () => false);
 
