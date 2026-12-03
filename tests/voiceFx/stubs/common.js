@@ -1,0 +1,2 @@
+export const ContextMenuApi = {}; export const Menu = {}; export const React = { createElement(){return null}, useReducer(){return [0,()=>{}]}, useEffect(){} };
+export const FluxDispatcher = globalThis.__FD; export const SelectedChannelStore = globalThis.__SCS;

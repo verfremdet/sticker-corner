@@ -5,6 +5,8 @@
  *
  * Quelle fest: download.vb-audio.com. Vor dem Start wird die Signatur des Setups geprüft (gültig, „BUREL VINCENT“ =
  * VB-Audio). Das Setup läuft sichtbar mit Admin-Abfrage – der Nutzer bestätigt Lizenz und Installation selbst.
+ * Ob wirklich installiert wurde, sagt erst Windows: Das Setup endet auch ohne Fehler, wenn man es ohne
+ * „Install Driver“ schließt. Darum danach nachsehen, ob das Gerät „VB-Audio Virtual Cable“ da ist.
  */
 
 import { execFile as cpExecFile } from "child_process";
@@ -23,10 +25,29 @@ const ps = (cmd: string, timeout = 120_000) =>
 
 let installing = false;
 
-export async function vfxInstallCable(): Promise<{ ok: boolean; error?: "platform" | "busy" | "download" | "signature" | "cancelled" | "failed"; }> {
+/**
+ * Ist VB-CABLE im System? Gerät und Endpunkte („CABLE Input/Output (VB-Audio Virtual Cable)“) stehen gleich nach
+ * der Installation in der Geräteliste, auch wenn Windows noch einen Neustart will. null = ließ sich nicht abfragen.
+ */
+async function cablePresent(): Promise<boolean | null> {
+    try {
+        const { stdout } = await ps("@(Get-CimInstance Win32_PnPEntity -Filter \"Name LIKE '%VB-Audio Virtual Cable%'\").Count", 60_000);
+        const n = parseInt(stdout.trim(), 10);
+        return Number.isFinite(n) ? n > 0 : null;
+    } catch (e: any) {
+        console.error("[StickerCorner] Stimmverzerrer: Geräteabfrage:", e?.message ?? e);
+        return null;
+    }
+}
+
+export type CableResult = { ok: true; already?: boolean; } | { ok: false; error: "platform" | "busy" | "download" | "signature" | "cancelled" | "notInstalled" | "failed"; };
+
+export async function vfxInstallCable(): Promise<CableResult> {
     if (process.platform !== "win32") return { ok: false, error: "platform" };
     if (installing) return { ok: false, error: "busy" };
     installing = true;
+    // Schon installiert (nur noch nicht sichtbar, meist fehlt der Neustart) → kein zweites Setup
+    if (await cablePresent()) { installing = false; return { ok: true, already: true }; }
     const dir = await mkdtemp(join(tmpdir(), "sc-vbcable-"));
     try {
         const res = await fetch(CABLE_URL);
@@ -48,6 +69,8 @@ export async function vfxInstallCable(): Promise<{ ok: boolean; error?: "platfor
         } catch {
             return { ok: false, error: "cancelled" };
         }
+        // Setup ohne „Install Driver“ geschlossen → kein Gerät. Ließ sich nicht abfragen (null) → wie bisher als ok werten.
+        if (await cablePresent() === false) return { ok: false, error: "notInstalled" };
         return { ok: true };
     } catch (e: any) {
         console.error("[StickerCorner] Stimmverzerrer: VB-CABLE-Installation:", e?.message ?? e);

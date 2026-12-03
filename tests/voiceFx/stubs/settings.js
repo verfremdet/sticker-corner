@@ -1,0 +1,1 @@
+export const settings = { store: globalThis.__SET }; export function onVoiceFxSettingChanged(fn){ globalThis.__vfxHook = fn; }

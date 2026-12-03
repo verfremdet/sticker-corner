@@ -1,6 +1,20 @@
 {
-    "version": "1.19.0",
+    "version": "1.19.1",
     "news": [
+        {
+            "version": "1.19.1",
+            "date": "2026-12-03",
+            "items": {
+                "en": [
+                    "🎙️ Voice changer: after a crash Discord reliably switches back to your microphone – it now waits until Discord has loaded the devices. Turning off the voice changer option also turns off a running effect",
+                    "With several virtual cables, playback and Discord's microphone always use the same cable. If your microphone isn't found or Windows' default microphone is the cable, the message says which microphone is used. Closing the VB-CABLE setup without installing is no longer reported as installed"
+                ],
+                "de": [
+                    "🎙️ Stimmverzerrer: Nach einem Absturz stellt Discord zuverlässig zurück auf dein Mikrofon – es wartet jetzt, bis Discord die Geräte geladen hat. Schaltest du die Stimmverzerrer-Einstellung aus, endet auch ein laufender Effekt",
+                    "Bei mehreren virtuellen Kabeln laufen Wiedergabe und Discord-Mikrofon immer über dasselbe Kabel. Wird dein Mikrofon nicht gefunden oder ist das Kabel Windows' Standard-Mikrofon, sagt die Meldung, welches Mikrofon genommen wird. Wird das VB-CABLE-Setup ohne Installieren geschlossen, gilt es nicht mehr als installiert"
+                ]
+            }
+        },
         {
             "version": "1.19.0",
             "date": "2026-12-03",

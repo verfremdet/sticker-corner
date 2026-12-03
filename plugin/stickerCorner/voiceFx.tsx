@@ -3,10 +3,15 @@
  *
  * Warum ein virtuelles Kabel: Die Discord-App nimmt das Mikrofon nativ ab (discord_voice), nicht über den
  * Browser-Teil – ein Patch von getUserMedia käme dort nie an. Darum:
- *   echtes Mikrofon → WebAudio (AudioWorklet, voiceFxDsp.ts) → virtuelles Kabel (VB-CABLE / BlackHole)
+ *   echtes Mikrofon → WebAudio (AudioWorklet, voiceFxDsp.js) → virtuelles Kabel (VB-CABLE / BlackHole)
  *   → Discord nimmt den Kabel-Ausgang als Mikrofon. Aus = Discord wieder direkt auf dem echten Mikrofon.
  * Das vorige Mikrofon steht in den Einstellungen (vfxPrevInput): Stürzt Discord ab, während der Effekt an ist,
  * stellt der nächste Start es von selbst zurück – niemand bleibt stumm auf dem Kabel hängen.
+ *
+ * Falle Discord-Geräteliste: Vor der ersten Geräte-Meldung (und kurz bei jedem Geräte-Wechsel) hält der
+ * MediaEngineStore nur einen Platzhalter { default: „No Input Devices“, disabled: true }, und getInputDeviceId()
+ * liefert dann „default“, obwohl Discord eigentlich auf dem Kabel steht. Entschieden wird darum erst, wenn ein
+ * echtes (nicht disabled) Gerät in der Liste steht.
  */
 
 import { findComponentByCodeLazy, findStoreLazy } from "@webpack";
@@ -14,12 +19,12 @@ import { ContextMenuApi, FluxDispatcher, Menu, React, SelectedChannelStore } fro
 
 import { lang } from "./i18n";
 import { notice, Tone } from "./notice";
-import { settings } from "./settings";
+import { onVoiceFxSettingChanged, settings } from "./settings";
 import { cl } from "./StickerCorner";
 // Rohtext der Klang-Datei (ohne Minify) – genau dieser Text läuft im Worklet und im Hörtest
 import dspSource from "file://voiceFxDsp.js";
 
-const Native = VencordNative.pluginHelpers.StickerCorner as { vfxInstallCable(): Promise<{ ok: boolean; error?: string; }>; };
+const Native = VencordNative.pluginHelpers.StickerCorner as { vfxInstallCable(): Promise<{ ok: boolean; already?: boolean; error?: string; }>; };
 const MediaEngineStore = findStoreLazy("MediaEngineStore");
 /** Discords Knopf im Voice-Panel (wie Rauschunterdrückung / Trennen) */
 const PanelButton = findComponentByCodeLazy("tooltipPositionKey", "positionKeyStemOverride");
@@ -50,6 +55,16 @@ const TXT = {
     offText: () => de() ? "Discord nimmt wieder direkt dein Mikrofon." : "Discord uses your microphone directly again.",
     error: () => de() ? "Stimmverzerrer ging nicht" : "Voice changer didn't work",
     noMic: () => de() ? "Kein Zugriff auf dein Mikrofon. Prüfe in Discord unter Sprache & Video, ob es ausgewählt ist." : "No access to your microphone. Check in Discord under Voice & Video that it is selected.",
+    noRealMic: () => de() ? "Außer dem virtuellen Kabel ist kein Mikrofon angeschlossen. Steck dein Mikrofon an und versuch es nochmal." : "Apart from the virtual cable there is no microphone connected. Plug in your microphone and try again.",
+    micUsed: (label: string) => de() ? "Mikrofon: „" + label + "“." : "Microphone: “" + label + "”.",
+    micSubstitute: (want: string, got: string) => de()
+        ? "Dein Discord-Mikrofon „" + want + "“ war nicht zu finden – genommen wird „" + got + "“. Stimmt das nicht, schalte aus, wähl in Discord unter Sprache & Video dein Mikrofon und schalte wieder an."
+        : "Your Discord microphone “" + want + "” wasn't found – using “" + got + "” instead. If that's wrong, turn it off, pick your microphone in Discord under Voice & Video and turn it on again.",
+    micDefaultCable: (got: string) => de()
+        ? "Windows hat das virtuelle Kabel als Standard-Mikrofon – genommen wird darum „" + got + "“."
+        : "Windows has the virtual cable as default microphone – using “" + got + "” instead.",
+    notReady: () => de() ? "Discord lädt die Audiogeräte noch. Versuch es in ein paar Sekunden nochmal." : "Discord is still loading the audio devices. Try again in a few seconds.",
+    cableGone: () => de() ? "Das virtuelle Kabel ist verschwunden. Discord nimmt wieder dein Mikrofon." : "The virtual cable disappeared. Discord uses your microphone again.",
     failed: () => de() ? "Der Ton ließ sich nicht umleiten. Details stehen in der Konsole (Strg+Umschalt+I)." : "Couldn't route the sound. Details are in the console (Ctrl+Shift+I).",
     web: () => de() ? "Der Stimmverzerrer geht nur in der Discord-App (Windows und Mac), nicht im Browser." : "The voice changer only works in the Discord app (Windows and Mac), not in the browser.",
     linux: () => de() ? "Auf Linux geht der Stimmverzerrer noch nicht." : "The voice changer doesn't work on Linux yet.",
@@ -67,6 +82,10 @@ const TXT = {
     reboot: () => de() ? "VB-CABLE ist installiert, aber noch nicht sichtbar" : "VB-CABLE is installed but not visible yet",
     rebootText: () => de() ? "VB-CABLE verlangt einen Neustart des PCs. Danach geht der Stimmverzerrer mit einem Klick." : "VB-CABLE needs a PC restart. After that the voice changer works with one click.",
     cancelled: () => de() ? "Installation abgebrochen. Ohne VB-CABLE geht der Stimmverzerrer nicht." : "Installation cancelled. The voice changer doesn't work without VB-CABLE.",
+    notInstalled: () => de()
+        ? "Das Setup wurde geschlossen, ohne VB-CABLE zu installieren. Zum Installieren im Setup auf „Install Driver“ klicken."
+        : "The setup was closed without installing VB-CABLE. To install, click “Install Driver” in the setup.",
+    retry: () => de() ? "Nochmal installieren" : "Install again",
     signature: () => de() ? "Das heruntergeladene Setup war nicht von VB-Audio signiert und wurde nicht gestartet." : "The downloaded setup wasn't signed by VB-Audio and was not started.",
     micGone: () => de() ? "Dein Mikrofon ist weg (abgesteckt?). Discord nimmt wieder dein vorheriges Mikrofon." : "Your microphone is gone (unplugged?). Discord uses your previous microphone again.",
 };
@@ -75,21 +94,57 @@ const note = (title: string, text: string, tone: Tone, opts?: Parameters<typeof 
 
 // ---------- Geräte ----------
 
+interface DiscordDevice { id: string; name: string; disabled?: boolean; }
+
 /** Kabel-Seite, in die gespielt wird (Wiedergabe) bzw. die Discord als Mikrofon nimmt (Aufnahme) */
 const CABLE = /VB-Audio Virtual Cable|VB-Audio Cable|BlackHole/i;
 const isCableName = (name?: string) => !!name && CABLE.test(name);
+/** Browser-Pseudogeräte (Windows-Standard), keine echten Geräte-IDs */
+const isPseudo = (id: string) => id === "default" || id === "communications";
 
-function discordInputs(): Record<string, { id: string; name: string; }> {
+/**
+ * Welches Kabel: „vb-audio virtual cable“, „vb-audio cable a“, „blackhole2ch“ … Wiedergabe- und Aufnahmeseite
+ * desselben Kabels tragen denselben Schlüssel („CABLE-A Input (VB-Audio Cable A)“ ↔ „CABLE-A Output (VB-Audio Cable A)“,
+ * „BlackHole 2ch (Virtual)“ ↔ „BlackHole 2ch“). So landen Wiedergabe und Discord-Eingang immer im selben Kabel.
+ */
+function cableKey(name?: string): string | null {
+    if (!isCableName(name)) return null;
+    const vb = /\((VB-Audio[^)]*)\)/i.exec(name!);
+    if (vb) return vb[1].trim().toLowerCase();
+    const bh = /BlackHole\s*\d+\s*ch/i.exec(name!);
+    if (bh) return bh[0].replace(/\s+/g, "").toLowerCase();
+    return null;
+}
+/** Standard-Kabel zuerst: VB-CABLE ohne Buchstaben, BlackHole 2ch */
+const cableRank = (key: string) => key === "vb-audio virtual cable" || key === "blackhole2ch" ? 0 : 1;
+
+function discordInputs(): Record<string, DiscordDevice> {
     try { return MediaEngineStore.getInputDevices?.() ?? {}; } catch { return {}; }
 }
 function discordInputId(): string {
     try { return MediaEngineStore.getInputDeviceId?.() ?? "default"; } catch { return "default"; }
 }
-/** Kabel-Ausgang in Discords Mikrofon-Liste („CABLE Output (VB-Audio Virtual Cable)“ / „BlackHole 2ch“) */
-function cableInputId(): string | null {
-    return Object.values(discordInputs()).find(d => isCableName(d.name))?.id ?? null;
-}
+/** Steht Discords echte Geräteliste da – oder nur der Platzhalter „No Input Devices“ (disabled)? */
+const devicesReady = () => Object.values(discordInputs()).some(d => d && !d.disabled);
 const isCableInput = (id: string) => isCableName(discordInputs()[id]?.name);
+const hasCableInput = () => Object.values(discordInputs()).some(d => !d.disabled && isCableName(d.name));
+
+/** Ein Kabel, bei dem beide Seiten da sind: Discords Mikrofon-Eintrag und das Wiedergabegerät im Browser-Teil */
+interface CablePair { inputId: string; sinkId: string; }
+async function findCablePair(): Promise<CablePair | null> {
+    const ins = Object.values(discordInputs()).filter(d => !d.disabled && d.id !== "default" && cableKey(d.name));
+    if (!ins.length) return null;
+    const outs = (await navigator.mediaDevices.enumerateDevices())
+        .filter(d => d.kind === "audiooutput" && !isPseudo(d.deviceId) && cableKey(d.label));
+    const pairs: (CablePair & { key: string; })[] = [];
+    for (const i of ins) {
+        const key = cableKey(i.name)!;
+        const o = outs.find(o => cableKey(o.label) === key);
+        if (o) pairs.push({ inputId: i.id, sinkId: o.deviceId, key });
+    }
+    pairs.sort((x, y) => cableRank(x.key) - cableRank(y.key));
+    return pairs[0] ? { inputId: pairs[0].inputId, sinkId: pairs[0].sinkId } : null;
+}
 
 /**
  * Mikrofon in Discord umstellen – dieselbe Aktion wie Discords setInputDevice, aber ohne dessen Bestätigungs-Ping
@@ -99,28 +154,53 @@ function setDiscordInput(id: string) {
     FluxDispatcher.dispatch({ type: "AUDIO_SET_INPUT_DEVICE", id, oldId: discordInputId() } as any);
 }
 
-/** Kabel-Eingang als Wiedergabegerät im Browser-Teil („CABLE Input (VB-Audio Virtual Cable)“) */
-async function cableSinkId(): Promise<string | null> {
-    const devs = await navigator.mediaDevices.enumerateDevices();
-    const outs = devs.filter(d => d.kind === "audiooutput" && isCableName(d.label));
-    return (outs.find(d => d.deviceId !== "default" && d.deviceId !== "communications") ?? outs[0])?.deviceId ?? null;
+/** Ist Windows' Standard-Mikrofon (Discords „default“) selbst ein Kabel? Dann darf „default“ nie das Ziel sein. */
+async function defaultIsCable(): Promise<boolean> {
+    try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        return devs.some(d => d.kind === "audioinput" && isPseudo(d.deviceId) && isCableName(d.label));
+    } catch { return false; }
 }
 
-/** Echtes Mikrofon öffnen – das Gerät, das Discord vorher hatte (nie das Kabel: sonst Rückkopplung) */
-async function openMic(discordId: string): Promise<MediaStream> {
-    let deviceId: string | undefined;
+/** Wohin Discord beim Ausschalten zurückgeht: das vorige Mikrofon; fehlt es, Standard; ist Standard das Kabel, das erste echte */
+async function restoreTarget(prev: string): Promise<string> {
+    const list = discordInputs();
+    if (prev !== "default" && list[prev] && !list[prev].disabled && !isCableName(list[prev].name)) return prev;
+    if (!await defaultIsCable()) return "default";
+    return Object.values(list).find(d => !d.disabled && d.id !== "default" && !isCableName(d.name))?.id ?? "default";
+}
+
+interface Mic { stream: MediaStream; label: string; hint: string; }
+
+/**
+ * Echtes Mikrofon öffnen – das Gerät, das Discord vorher hatte (nie das Kabel: sonst Rückkopplung).
+ * Muss ein Ersatz her (Gerät nicht gefunden, Windows-Standard ist das Kabel), steht das in hint – nie stillschweigend.
+ */
+async function openMic(discordId: string): Promise<Mic> {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
+    const real = devs.filter(d => d.label && !isPseudo(d.deviceId) && !isCableName(d.label));
     const name = discordInputs()[discordId]?.name;
-    if (name && discordId !== "default" && !isCableName(name)) {
-        const devs = await navigator.mediaDevices.enumerateDevices();
-        deviceId = devs.find(d => d.kind === "audioinput" && d.label && !isCableName(d.label)
-            && (d.label === name || d.label.includes(name) || name.includes(d.label)))?.deviceId;
+    let pick: MediaDeviceInfo | undefined;
+    let want = "";
+    if (discordId !== "default" && name && !isCableName(name)) {
+        pick = real.find(d => d.label === name) ?? real.find(d => d.label.includes(name) || name.includes(d.label));
+        if (!pick) want = name;
+    }
+    let defaultCable = false;
+    if (!pick && devs.some(d => d.deviceId === "default" && isCableName(d.label))) {
+        // Windows-Standard ist das Kabel → erstes echtes Mikrofon
+        defaultCable = true;
+        pick = real[0];
+        if (!pick) throw new Error("noRealMic");
     }
     // Rauschfilter und Pegel schon hier: saubere Stimme = sichere Tonhöhen-Erkennung. Echo filtert Discord danach.
-    const audio = { echoCancellation: false, noiseSuppression: true, autoGainControl: true, channelCount: 1, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) };
-    const s = await navigator.mediaDevices.getUserMedia({ audio });
-    const label = s.getAudioTracks()[0]?.label;
-    if (isCableName(label)) { s.getTracks().forEach(t => t.stop()); throw new Error("micIsCable"); }
-    return s;
+    const audio = { echoCancellation: false, noiseSuppression: true, autoGainControl: true, channelCount: 1, ...(pick ? { deviceId: { exact: pick.deviceId } } : {}) };
+    const stream = await navigator.mediaDevices.getUserMedia({ audio });
+    const label = stream.getAudioTracks()[0]?.label ?? "";
+    if (isCableName(label)) { stream.getTracks().forEach(t => t.stop()); throw new Error("micIsCable"); }
+    const shown = label.replace(/^(Standard|Default|Kommunikation|Communications)\s*-\s*/i, "") || "?";
+    const hint = want ? TXT.micSubstitute(want, shown) : defaultCable ? TXT.micDefaultCable(shown) : TXT.micUsed(shown);
+    return { stream, label: shown, hint };
 }
 
 // ---------- Worklet ----------
@@ -150,6 +230,7 @@ let rig: Rig | null = null;
 let active: Effect | null = null;
 let busy = false;
 let gen = 0;
+let started = false;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(f => f());
 
@@ -165,14 +246,58 @@ function teardown() {
     r.ctx.close().catch(() => { });
 }
 
-/** Discord zurück aufs echte Mikrofon (nur wenn es noch auf dem Kabel steht – eine eigene Wahl bleibt) */
-function restoreInput() {
-    const prev = settings.store.vfxPrevInput;
-    if (!prev) return;
-    try {
-        if (isCableInput(discordInputId())) setDiscordInput(discordInputs()[prev] ? prev : "default");
-    } catch (e) { console.error("[StickerCorner] Stimmverzerrer: Mikrofon zurückstellen:", e); }
+/** Nur unsere Kette beenden, Discords Mikrofon-Wahl bleibt (der Nutzer hat selbst umgestellt) */
+function dropChain() {
     settings.store.vfxPrevInput = "";
+    if (!rig && !active) return;
+    gen++;
+    active = null;
+    teardown();
+    emit();
+}
+
+/**
+ * Discord zurück aufs echte Mikrofon. false = Discords Geräteliste ist noch nicht da (nur der Platzhalter) – dann
+ * bleibt vfxPrevInput stehen und es wird später nochmal versucht. Nur gelöscht wird, wenn wirklich entschieden ist.
+ */
+async function restoreInput(): Promise<boolean> {
+    const prev = settings.store.vfxPrevInput;
+    if (!prev) return true;
+    if (!devicesReady()) return false;
+    try {
+        // Noch auf dem Kabel → zurück. Kabel ganz aus der Liste verschwunden → Discord steht intern noch darauf und
+        // käme beim nächsten Einstecken stumm zurück → auch dann das vorige Mikrofon fest setzen.
+        // Auf einem anderen echten Mikrofon → eigene Wahl, bleibt.
+        if (isCableInput(discordInputId()) || !hasCableInput()) {
+            const target = await restoreTarget(prev);
+            if (settings.store.vfxPrevInput !== prev) return true; // inzwischen selbst umgestellt oder neu eingeschaltet
+            setDiscordInput(target);
+        }
+    } catch (e) { console.error("[StickerCorner] Stimmverzerrer: Mikrofon zurückstellen:", e); }
+    if (settings.store.vfxPrevInput === prev) settings.store.vfxPrevInput = "";
+    return true;
+}
+
+let restoreTimer: ReturnType<typeof setInterval> | null = null;
+function stopRestoreTimer() {
+    if (restoreTimer) clearInterval(restoreTimer);
+    restoreTimer = null;
+}
+
+/** Zurückstellen, sobald Discords Geräteliste da ist (jede Sekunde nachsehen, höchstens 10 Minuten) */
+function scheduleRestore() {
+    if (restoreTimer || !started) return;
+    let tries = 0, running = false;
+    restoreTimer = setInterval(async () => {
+        if (running) return;
+        if (rig || busy || !settings.store.vfxPrevInput || ++tries > 600) { stopRestoreTimer(); return; }
+        running = true;
+        try { if (await restoreInput()) stopRestoreTimer(); } finally { running = false; }
+    }, 1000);
+}
+
+async function restoreNowOrLater() {
+    if (!await restoreInput()) scheduleRestore();
 }
 
 export async function voiceFxOn(effect: Effect) {
@@ -186,50 +311,52 @@ export async function voiceFxOn(effect: Effect) {
     if (busy) return;
     if (!IS_DISCORD_DESKTOP) { note(TXT.error(), TXT.web(), "error", { ms: 9000 }); return; }
     if (!isWin() && !isMac()) { note(TXT.error(), TXT.linux(), "error", { ms: 9000 }); return; }
+    if (!devicesReady()) { note(TXT.error(), TXT.notReady(), "info", { ms: 6000 }); return; }
     busy = true;
+    stopRestoreTimer();
     const my = ++gen;
-    let ctx: AudioContext | null = null, mic: MediaStream | null = null;
+    let ctx: AudioContext | null = null, mic: Mic | null = null;
     try {
-        const cableIn = cableInputId();
-        const sink = await cableSinkId();
-        if (!cableIn || !sink) { askCable(); return; }
+        const pair = await findCablePair();
+        if (!pair) { askCable(); return; }
 
         const current = discordInputId();
         const prev = isCableInput(current) ? (settings.store.vfxPrevInput || "default") : current;
-        try { mic = await openMic(prev); } catch (e) {
+        try { mic = await openMic(prev); } catch (e: any) {
             console.error("[StickerCorner] Stimmverzerrer: Mikrofon:", e);
-            note(TXT.error(), TXT.noMic(), "error", { ms: 9000 });
+            note(TXT.error(), e?.message === "noRealMic" ? TXT.noRealMic() : TXT.noMic(), "error", { ms: 9000 });
             return;
         }
         ctx = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
+        // Erst aufs Kabel umstellen, dann verbinden – sonst käme die eigene Stimme kurz aus den Lautsprechern
+        await (ctx as any).setSinkId(pair.sinkId);
         await ctx.audioWorklet.addModule(getWorkletUrl());
         const node = new AudioWorkletNode(ctx, "sc-voicefx", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
         node.port.postMessage({ preset: effect });
-        ctx.createMediaStreamSource(mic).connect(node);
+        ctx.createMediaStreamSource(mic.stream).connect(node);
         node.connect(ctx.destination);
-        await (ctx as any).setSinkId(sink);
         await ctx.resume();
         if (my !== gen || !SelectedChannelStore.getVoiceChannelId()) throw new Error("stale"); // inzwischen aus/Call verlassen
 
         settings.store.vfxPrevInput = prev;
-        setDiscordInput(cableIn);
-        const r: Rig = { ctx, mic, node, cableId: cableIn };
+        const r: Rig = { ctx, mic: mic.stream, node, cableId: pair.inputId };
         rig = r;
         active = effect;
-        mic.getAudioTracks()[0]?.addEventListener("ended", () => {
+        setDiscordInput(pair.inputId);
+        mic.stream.getAudioTracks()[0]?.addEventListener("ended", () => {
             if (rig !== r) return;
             voiceFxOff(true);
             note(TXT.error(), TXT.micGone(), "error", { ms: 9000 });
         });
         emit();
-        note(TXT.on(effect), TXT.onText(), "ok", { ms: 8000 });
+        note(TXT.on(effect), mic.hint + " " + TXT.onText(), "ok", { ms: 10000 });
     } catch (e: any) {
         if (e?.message !== "stale") {
             console.error("[StickerCorner] Stimmverzerrer:", e);
             note(TXT.error(), TXT.failed(), "error", { ms: 9000 });
         }
         if (!rig || rig.ctx !== ctx) {
-            mic?.getTracks().forEach(t => t.stop());
+            mic?.stream.getTracks().forEach(t => t.stop());
             ctx?.close().catch(() => { });
         }
     } finally {
@@ -242,33 +369,36 @@ export function voiceFxOff(quiet = false) {
     const was = active;
     active = null;
     teardown();
-    restoreInput();
     emit();
+    void restoreNowOrLater();
     if (was && !quiet) note(TXT.offTitle(), TXT.offText(), "info", { ms: 4000 });
 }
 
 function askCable() {
     if (isMac()) { note(TXT.needCable(), TXT.needCableMac(), "info", { ms: 20000 }); return; }
-    note(TXT.needCable(), TXT.needCableWin(), "info", {
-        action: {
-            label: TXT.install(),
-            async run() {
-                note(TXT.needCable(), TXT.installing(), "work", { progress: 0.3 });
-                const r = await Native.vfxInstallCable().catch(() => ({ ok: false, error: "failed" }));
-                if (!r.ok) {
-                    const msg = r.error === "cancelled" ? TXT.cancelled() : r.error === "signature" ? TXT.signature() : TXT.failed();
-                    note(TXT.error(), msg, "error", { ms: 12000 });
+    const install: { label: string; run(): Promise<void>; } = {
+        label: TXT.install(),
+        async run() {
+            note(TXT.needCable(), TXT.installing(), "work", { progress: 0.3 });
+            const r = await Native.vfxInstallCable().catch(() => ({ ok: false, error: "failed" } as { ok: boolean; already?: boolean; error?: string; }));
+            if (!r.ok) {
+                if (r.error === "notInstalled") {
+                    note(TXT.error(), TXT.notInstalled(), "error", { action: { ...install, label: TXT.retry() } });
                     return;
                 }
-                // Neue Geräte tauchen bei Discord und im Browser-Teil nach ein paar Sekunden auf
-                for (let i = 0; i < 10; i++) {
-                    await new Promise(res => setTimeout(res, 1000));
-                    if (cableInputId() && await cableSinkId()) { note(TXT.installed(), TXT.installedText(), "ok", { ms: 10000 }); return; }
-                }
-                note(TXT.reboot(), TXT.rebootText(), "info", { ms: 20000 });
+                const msg = r.error === "cancelled" ? TXT.cancelled() : r.error === "signature" ? TXT.signature() : TXT.failed();
+                note(TXT.error(), msg, "error", { ms: 12000 });
+                return;
             }
+            // Treiber ist da (von Windows bestätigt). Neue Geräte tauchen bei Discord und im Browser-Teil nach ein paar Sekunden auf
+            for (let i = 0; i < 10; i++) {
+                await new Promise(res => setTimeout(res, 1000));
+                if (await findCablePair()) { note(TXT.installed(), TXT.installedText(), "ok", { ms: 10000 }); return; }
+            }
+            note(TXT.reboot(), TXT.rebootText(), "info", { ms: 20000 });
         }
-    });
+    };
+    note(TXT.needCable(), TXT.needCableWin(), "info", { action: install });
 }
 
 // ---------- Knopf im Voice-Panel ----------
@@ -322,43 +452,51 @@ export function VoiceFxButton() {
 
 // ---------- Start/Stopp ----------
 
-let recoverTimer: ReturnType<typeof setInterval> | null = null;
-
-/** Call verlassen → aus. Eingang in Discord selbst umgestellt → nur unsere Kette beenden, Wahl bleibt. */
+/** Call verlassen → aus. Kabel verschwunden → aus. Platzhalter-Liste (Geräte werden gerade neu gemeldet) → nichts entscheiden. */
 function onChange() {
     if (!rig) return;
     if (!SelectedChannelStore.getVoiceChannelId()) { voiceFxOff(true); return; }
-    const id = discordInputId();
-    if (id !== rig.cableId && !isCableInput(id)) {
-        settings.store.vfxPrevInput = "";
-        gen++;
-        active = null;
-        teardown();
-        emit();
+    if (!devicesReady()) return;
+    if (!discordInputs()[rig.cableId]) {
+        voiceFxOff(true);
+        note(TXT.error(), TXT.cableGone(), "error", { ms: 9000 });
+        return;
     }
+    // Eingang auf ein echtes Mikrofon umgestellt, ohne dass wir es mitbekommen haben → Wahl bleibt, nur Kette beenden
+    const id = discordInputId();
+    if (id !== rig.cableId && !isCableInput(id)) dropChain();
+}
+
+/** Discords Mikrofon-Wahl: ein echtes Mikrofon (nicht unser Kabel) = eigene Wahl des Nutzers → Kette beenden, nichts zurückstellen */
+function onInputSet(action: { id?: string; }) {
+    const id = action?.id;
+    if (!id || id === rig?.cableId || isCableInput(id)) return;
+    if (!devicesReady()) return;
+    stopRestoreTimer();
+    dropChain();
+}
+
+function onSetting(on: boolean) {
+    if (!on && (active || rig)) voiceFxOff();
 }
 
 export function startVoiceFx() {
+    started = true;
     SelectedChannelStore.addChangeListener?.(onChange);
     MediaEngineStore.addChangeListener?.(onChange);
-    // Nach Absturz/Neustart: steht Discord noch auf dem Kabel, das wir gesetzt hatten → zurück aufs Mikrofon.
-    // Discords Geräteliste ist beim Start oft noch leer → bis zu 60 s lang alle 2 s nachsehen.
-    if (settings.store.vfxPrevInput) {
-        let tries = 0;
-        recoverTimer = setInterval(() => {
-            if (rig || ++tries > 30) { clearInterval(recoverTimer!); recoverTimer = null; return; }
-            if (!Object.keys(discordInputs()).length) return;
-            restoreInput();
-            clearInterval(recoverTimer!);
-            recoverTimer = null;
-        }, 2000);
-    }
+    FluxDispatcher.subscribe("AUDIO_SET_INPUT_DEVICE", onInputSet as any);
+    onVoiceFxSettingChanged(onSetting);
+    // Nach Absturz/Neustart: steht Discord noch auf dem Kabel, das wir gesetzt hatten → zurück aufs Mikrofon,
+    // sobald Discords echte Geräteliste da ist (vorher steht dort nur der Platzhalter).
+    if (settings.store.vfxPrevInput) scheduleRestore();
 }
 
 export function stopVoiceFx() {
     SelectedChannelStore.removeChangeListener?.(onChange);
     MediaEngineStore.removeChangeListener?.(onChange);
-    if (recoverTimer) clearInterval(recoverTimer);
-    recoverTimer = null;
+    FluxDispatcher.unsubscribe("AUDIO_SET_INPUT_DEVICE", onInputSet as any);
+    onVoiceFxSettingChanged(() => { });
+    stopRestoreTimer();
     voiceFxOff(true);
+    started = false;
 }

@@ -6,6 +6,10 @@ let clipHook: (key: string, value?: any) => void = () => { };
 export function onClipSettingChanged(fn: typeof clipHook) { clipHook = fn; }
 function clipSettingChanged(key: string, value?: any) { try { clipHook(key, value); } catch (e) { console.error("[StickerCorner] Clip-Einstellung:", e); } }
 
+// Wird von voiceFx.tsx gesetzt (gleicher Grund): Knopf ausgeschaltet → laufenden Effekt beenden, Mikrofon zurück
+let vfxHook: (on: boolean) => void = () => { };
+export function onVoiceFxSettingChanged(fn: typeof vfxHook) { vfxHook = fn; }
+
 const MODS = new Set(["ctrl", "control", "alt", "option", "altgr", "shift", "cmd", "command", "cmdorctrl", "commandorcontrol", "meta", "super"]);
 const KEY = /^([a-z0-9]|f([1-9]|1[0-9]|2[0-4])|space|tab|insert|delete|home|end|pageup|pagedown|up|down|left|right|plus|num[0-9]|numadd|numsub|nummult|numdiv|numdec|[,.\-=/;'`[\]\\])$/;
 
@@ -108,6 +112,7 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "🎙️ Voice changer button in the voice panel (deep, high, robot, radio – right-click to choose) / Stimmverzerrer-Knopf im Voice-Panel (tief, hoch, Roboter, Funkgerät – Rechtsklick zum Wählen)",
         default: true,
+        onChange: (v: boolean) => { try { vfxHook(!!v); } catch (e) { console.error("[StickerCorner] Stimmverzerrer-Einstellung:", e); } },
     },
     vfxPreset: {
         type: OptionType.STRING,
