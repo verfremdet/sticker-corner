@@ -1,6 +1,20 @@
 {
-    "version": "1.18.1",
+    "version": "1.19.0",
     "news": [
+        {
+            "version": "1.19.0",
+            "date": "2026-12-03",
+            "items": {
+                "en": [
+                    "🎙️ Voice changer in calls: a new button in the voice panel (bottom left, next to noise suppression) changes your voice live – Deep, High, Robot or Radio. Click: on/off, right-click: choose the effect",
+                    "Deep and High keep the character of your voice (no chipmunk, no slow motion). Needs a free virtual cable once: VB-CABLE on Windows (one click, if needed restart the PC once), BlackHole on Mac. Off switches Discord straight back to your microphone"
+                ],
+                "de": [
+                    "🎙️ Stimmverzerrer im Call: Ein neuer Knopf im Voice-Panel (unten links, neben der Rauschunterdrückung) verändert deine Stimme live – Tief, Hoch, Roboter oder Funkgerät. Klick: an/aus, Rechtsklick: Effekt wählen",
+                    "Tief und Hoch behalten den Charakter deiner Stimme (keine Micky Maus, keine Zeitlupe). Braucht einmal ein kostenloses virtuelles Kabel: VB-CABLE unter Windows (ein Klick, falls nötig danach einmal den PC neu starten), BlackHole auf dem Mac. Aus stellt Discord sofort zurück auf dein Mikrofon"
+                ]
+            }
+        },
         {
             "version": "1.18.1",
             "date": "2026-12-03",

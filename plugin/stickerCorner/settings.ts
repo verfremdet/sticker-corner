@@ -104,6 +104,23 @@ export const settings = definePluginSettings({
         default: false,
         hidden: true,
     },
+    voiceFx: {
+        type: OptionType.BOOLEAN,
+        description: "🎙️ Voice changer button in the voice panel (deep, high, robot, radio – right-click to choose) / Stimmverzerrer-Knopf im Voice-Panel (tief, hoch, Roboter, Funkgerät – Rechtsklick zum Wählen)",
+        default: true,
+    },
+    vfxPreset: {
+        type: OptionType.STRING,
+        description: "Last voice changer effect",
+        default: "deep",
+        hidden: true,
+    },
+    vfxPrevInput: {
+        type: OptionType.STRING,
+        description: "Microphone before the voice changer (restored after a crash)",
+        default: "",
+        hidden: true,
+    },
     sounds: {
         type: OptionType.BOOLEAN,
         description: "Sounds (slot machine, ticket helper) / Klänge",

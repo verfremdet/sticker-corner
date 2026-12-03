@@ -14,6 +14,7 @@ import { join } from "path";
 import { promisify } from "util";
 
 import * as Clip from "./clipNative";
+import * as VFX from "./voiceFxNative";
 import * as VC from "./vosCompressorNative";
 
 // Nur diese beiden Adressen darf das Plugin laden – sonst nichts.
@@ -54,6 +55,9 @@ export const vcInstallFfmpeg = (_: IpcMainInvokeEvent) => VC.vcInstallFfmpeg();
 
 // Clip-Knopf: letzte 30 s aus Call/Stream (Logik in clipNative.ts)
 export const { clipSource, clipHotkeySet, clipHotkeyWait, clipBuild, clipRead, clipCleanup } = Clip;
+
+// Stimmverzerrer: virtuelles Kabel installieren (Logik in voiceFxNative.ts)
+export const vfxInstallCable = (_: IpcMainInvokeEvent) => VFX.vfxInstallCable();
 
 const exists = (p: string) => stat(p).then(() => true, () => false);
 

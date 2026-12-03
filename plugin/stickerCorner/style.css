@@ -2058,3 +2058,10 @@
     border-left: 3px solid var(--status-warning, #f0b232);
     background: var(--background-mod-subtle, rgb(255 255 255 / 4%));
 }
+
+/* ---------- Stimmverzerrer (Knopf im Voice-Panel) ---------- */
+/* An: Symbol im Vos-Lila, stehend, ohne Animation */
+.vc-sc-vfx-on,
+.vc-sc-vfx-button-on svg {
+    color: #a594ff !important;
+}

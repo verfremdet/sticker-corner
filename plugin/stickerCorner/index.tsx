@@ -28,6 +28,7 @@ import { startUpdater, stopUpdater } from "./updater";
 import { isTeam, isTicket, startTickets, stopTickets } from "./tickets/store";
 import { TicketBar } from "./tickets/TicketBar";
 import { VERSION } from "./version";
+import { startVoiceFx, stopVoiceFx, VoiceFxButton } from "./voiceFx";
 import { handleTooLarge } from "./vosCompressor";
 
 interface PanelArgs {
@@ -68,6 +69,14 @@ export default definePlugin({
     },
 
     patches: [
+        {
+            // Stimmverzerrer: Knopf im Voice-Panel unten links, vor Rauschunterdrückung und Trennen
+            find: '"krisp-popout"',
+            replacement: {
+                match: /children:\[(?=\i&&!\i\?\(0,\i\.jsx\)\(\i,\{channel:\i\}\):null,\(0,\i\.jsx\)\(\i,\{channel:\i\}\)\])/,
+                replace: "children:[$self.renderVoiceFxButton(),"
+            }
+        },
         {
             find: ".EXPRESSION_PICKER_TAB_CLICKED,{tab:",
             replacement: [
@@ -142,6 +151,14 @@ export default definePlugin({
         );
     },
 
+    renderVoiceFxButton(): ReactNode {
+        return (
+            <ErrorBoundary key="vc-stickercorner-voicefx" noop>
+                <VoiceFxButton />
+            </ErrorBoundary>
+        );
+    },
+
     renderPanel({ activeView, channel, close }: PanelArgs): ReactNode {
         if (activeView !== VIEW || !channel) return null;
         return (
@@ -161,6 +178,7 @@ export default definePlugin({
         startSuggest();
         startAutoSteal();
         startClips();
+        startVoiceFx();
     },
     stop() {
         stop();
@@ -169,5 +187,6 @@ export default definePlugin({
         stopSuggest();
         stopAutoSteal();
         stopClips();
+        stopVoiceFx();
     },
 });
