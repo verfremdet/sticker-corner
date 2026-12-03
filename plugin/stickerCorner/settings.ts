@@ -6,6 +6,23 @@ let clipHook: (key: string, value?: any) => void = () => { };
 export function onClipSettingChanged(fn: typeof clipHook) { clipHook = fn; }
 function clipSettingChanged(key: string, value?: any) { try { clipHook(key, value); } catch (e) { console.error("[StickerCorner] Clip-Einstellung:", e); } }
 
+const MODS = new Set(["ctrl", "control", "alt", "option", "altgr", "shift", "cmd", "command", "cmdorctrl", "commandorcontrol", "meta", "super"]);
+const KEY = /^([a-z0-9]|f([1-9]|1[0-9]|2[0-4])|space|tab|insert|delete|home|end|pageup|pagedown|up|down|left|right|plus|num[0-9]|numadd|numsub|nummult|numdiv|numdec|[,.\-=/;'`[\]\\])$/;
+
+/**
+ * Darf dieser Hotkey global angemeldet werden? Nur Modifier (nicht nur Umschalt) + Taste oder eine F-Taste allein –
+ * sonst würde ein halb getipptes „F“ oder ein einzelner Buchstabe in allen Programmen verschluckt.
+ */
+export function validClipHotkey(value: unknown): boolean {
+    if (typeof value !== "string") return false;
+    const parts = value.split("+").map(p => p.trim().toLowerCase());
+    if (parts.some(p => !p)) return false;
+    const key = parts.pop()!;
+    if (!KEY.test(key) || MODS.has(key)) return false;
+    if (parts.some(p => !MODS.has(p)) || new Set(parts).size !== parts.length) return false;
+    return /^f([1-9]|1[0-9]|2[0-4])$/.test(key) || parts.some(p => p !== "shift");
+}
+
 export const settings = definePluginSettings({
     language: {
         type: OptionType.SELECT,
@@ -58,6 +75,8 @@ export const settings = definePluginSettings({
         type: OptionType.STRING,
         description: "Clip hotkey, works everywhere (e.g. Alt+Shift+C, F8) / Clip-Hotkey, geht überall (z. B. Alt+Shift+C, F8)",
         default: "Alt+Shift+C",
+        // Vencord speichert nur gültige Werte – halb getippte Tasten kommen so nie beim Hotkey an
+        isValid: (v: string) => validClipHotkey(v) || "Modifier + key (e.g. Alt+Shift+C) or an F key (e.g. F8) / Modifier + Taste (z. B. Alt+Shift+C) oder eine F-Taste (z. B. F8)",
         onChange: () => clipSettingChanged("clipHotkey"),
     },
     clipSeconds: {

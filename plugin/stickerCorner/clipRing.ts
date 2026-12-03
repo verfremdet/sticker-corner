@@ -42,12 +42,17 @@ export class ClipRing {
     private timer: ReturnType<typeof setInterval> | null = null;
     private readonly mime = pickMime();
     private readonly now: () => number;
+    /** zählt bei stop() hoch: ein laufendes flush()/roll() merkt so, dass es nichts mehr anlegen darf */
+    private gen = 0;
 
     constructor(private opts: ClipRingOptions) {
         this.now = opts.now ?? (() => performance.now());
     }
 
     get running() { return this.timer != null; }
+
+    /** Clip-Länge geändert: ab jetzt so viel aufheben (ohne den Puffer zu leeren) */
+    setKeepMs(ms: number) { this.opts.keepMs = ms; }
 
     start() {
         if (this.timer) return;
@@ -57,6 +62,7 @@ export class ClipRing {
 
     /** Stoppt und wirft alles weg (z. B. beim Verlassen des Calls) */
     stop() {
+        this.gen++;
         if (this.timer) clearInterval(this.timer);
         this.timer = null;
         const c = this.cur;
@@ -68,8 +74,11 @@ export class ClipRing {
     /** Schließt das laufende Stück ab und gibt alle Stücke der letzten keepMs zurück; die Aufnahme läuft weiter. */
     async flush(): Promise<ClipPiece[]> {
         if (!this.timer) return this.pieces.slice();
+        const { gen } = this;
         clearInterval(this.timer);
+        this.timer = null;
         await this.roll();
+        if (gen !== this.gen) return []; // währenddessen gestoppt: nichts neu starten, nichts zurückgeben
         this.timer = setInterval(() => this.roll(), this.opts.pieceMs ?? 5000);
         return this.pieces.slice();
     }
@@ -97,13 +106,14 @@ export class ClipRing {
 
     /** Neues Stück starten, altes im selben Takt stoppen und einsortieren */
     private async roll() {
+        const { gen } = this;
         const old = this.cur;
         this.cur = this.open();
         if (!old) return;
         const end = this.now();
         try { if (old.rec.state !== "inactive") old.rec.stop(); } catch { }
         const piece = await old.done;
-        if (!piece) return;
+        if (!piece || gen !== this.gen) return; // gestoppt, während das Stück abgeschlossen wurde
         piece.end = end; // Wanduhr beim Umschalten, nicht beim späten onstop
         this.pieces.push(piece);
         const limit = end - this.opts.keepMs;

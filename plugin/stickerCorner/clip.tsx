@@ -16,7 +16,7 @@ import { ChannelStore, DraftType, Modal, openModal, SelectedChannelStore, Upload
 
 import { ClipRing } from "./clipRing";
 import { lang } from "./i18n";
-import { onClipSettingChanged, settings } from "./settings";
+import { onClipSettingChanged, settings, validClipHotkey } from "./settings";
 import { cl } from "./StickerCorner";
 import { limitFor } from "./vosCompressor";
 
@@ -63,8 +63,8 @@ const TXT = {
         : (isMac() ? "macOS" : "The system") + " doesn't allow recording the computer's sound (voices in the call) here. Clips have the picture and your microphone.",
     consentTitle: () => de() ? "Clips nehmen andere mit auf" : "Clips record other people too",
     consent: () => de()
-        ? "Solange du in einem Call bist, hält Sticker Corner die letzten " + seconds() + " Sekunden bereit: das Bild (Stream oder Bildschirm), den Ton des PCs mit den Stimmen der anderen und dein Mikrofon, wenn du sprichst. Gespeichert wird nur, wenn du den Hotkey drückst. Beim Verlassen des Calls wird der Puffer gelöscht."
-        : "While you're in a call, Sticker Corner keeps the last " + seconds() + " seconds ready: the picture (stream or screen), the computer's sound with the others' voices and your microphone while you talk. Nothing is saved until you press the hotkey. Leaving the call deletes the buffer.",
+        ? "Solange du in einem Call bist, hält Sticker Corner die letzten " + seconds() + " Sekunden bereit: das Bild (Stream oder Bildschirm), den Ton des PCs mit den Stimmen der anderen und dein Mikrofon, wenn du sprichst. Gespeichert wird nur, wenn du den Hotkey drückst. Beim Verlassen oder Wechseln des Calls wird der Puffer gelöscht."
+        : "While you're in a call, Sticker Corner keeps the last " + seconds() + " seconds ready: the picture (stream or screen), the computer's sound with the others' voices and your microphone while you talk. Nothing is saved until you press the hotkey. Leaving or switching the call deletes the buffer.",
     consentLaw: () => de()
         ? "Nimm nur auf und teile nur, wenn alle im Call einverstanden sind. Heimliches Aufnehmen fremder Gespräche ist in Deutschland strafbar (§ 201 StGB)."
         : "Only record and share if everyone in the call agrees. Secretly recording other people's conversations is illegal in many countries.",
@@ -138,6 +138,8 @@ function note(title: string, text: string, tone: Tone, opts: { progress?: number
 // ---------- Aufnahme ----------
 
 interface Rig {
+    /** Voice-Kanal, für den dieser Puffer läuft – wechselt der Call, wird alles verworfen */
+    channelId: string;
     ring: ClipRing;
     ctx: AudioContext;
     dest: MediaStreamAudioDestinationNode;
@@ -149,6 +151,8 @@ interface Rig {
 
 let rig: Rig | null = null;
 let starting = false;
+/** zählt bei jedem stopRig() hoch: ein noch laufendes startRig() bricht dann ab, statt einen alten Puffer anzulegen */
+let rigGen = 0;
 let busy = false;
 let warnedAudio = false;
 let warnedFfmpeg = false;
@@ -158,10 +162,14 @@ async function openCapture(): Promise<MediaStream | null> {
     const id = await Native.clipSource(settings.store.clipVideo === "window" ? "window" : "screen");
     if (!id) return null;
     const video = { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: id, maxWidth: 1920, maxHeight: 1080, maxFrameRate: 30 } };
-    try {
-        return await navigator.mediaDevices.getUserMedia({ audio: { mandatory: { chromeMediaSource: "desktop" } }, video } as any);
-    } catch (e) {
-        console.warn("[StickerCorner] Clip: Ton des PCs nicht verfügbar, nur Bild:", e);
+    // macOS: Desktop-Ton über diesen alten Weg gibt es dort nicht, und die Anfrage kann den Renderer beenden
+    // (electron/electron#47512, „bad IPC“) – try/catch hilft dann nicht. Darum auf dem Mac nur Bild anfragen.
+    if (!isMac()) {
+        try {
+            return await navigator.mediaDevices.getUserMedia({ audio: { mandatory: { chromeMediaSource: "desktop" } }, video } as any);
+        } catch (e) {
+            console.warn("[StickerCorner] Clip: Ton des PCs nicht verfügbar, nur Bild:", e);
+        }
     }
     try { return await navigator.mediaDevices.getUserMedia({ audio: false, video } as any); } catch (e) {
         console.warn("[StickerCorner] Clip: Bildschirm nicht verfügbar:", e);
@@ -229,16 +237,23 @@ function videoTrack(r: Rig): MediaStreamTrack {
     return r.placeholder.getVideoTracks()[0];
 }
 
-async function startRig() {
+async function startRig(channelId: string) {
     if (rig || starting) return;
     starting = true;
+    const gen = rigGen;
+    // Während der awaits kann der Call verlassen/gewechselt oder Clips ausgeschaltet werden → dann nichts anlegen
+    const stale = () => gen !== rigGen || wantedChannel() !== channelId;
+    let ctx: AudioContext | null = null, capture: MediaStream | null = null, mic: MediaStream | null = null;
+    let aborted = false;
     try {
         const check = await Native.vcCheck();
+        if (stale()) { aborted = true; return; }
         if (!check.ffmpeg && !warnedFfmpeg) { warnedFfmpeg = true; askFfmpeg(); }
 
-        const ctx = new AudioContext({ sampleRate: 48000 });
+        ctx = new AudioContext({ sampleRate: 48000 });
         const dest = ctx.createMediaStreamDestination();
-        const [capture, mic] = await Promise.all([openCapture(), openMic()]);
+        [capture, mic] = await Promise.all([openCapture(), openMic()]);
+        if (stale()) { aborted = true; return; }
 
         const sys = capture?.getAudioTracks()[0];
         if (sys) ctx.createMediaStreamSource(new MediaStream([sys])).connect(dest);
@@ -252,6 +267,7 @@ async function startRig() {
             const gate = ctx.createGain();
             gate.gain.value = 0;
             src.connect(delay).connect(gate).connect(dest);
+            const c = ctx;
             let closeT: ReturnType<typeof setTimeout> | null = null;
             const update = () => {
                 let on = true;
@@ -261,9 +277,9 @@ async function startRig() {
                 } catch { }
                 if (on) {
                     if (closeT) { clearTimeout(closeT); closeT = null; }
-                    gate.gain.setTargetAtTime(1, ctx.currentTime, 0.01);
+                    gate.gain.setTargetAtTime(1, c.currentTime, 0.01);
                 } else if (!closeT) {
-                    closeT = setTimeout(() => { closeT = null; gate.gain.setTargetAtTime(0, ctx.currentTime, 0.08); }, 300);
+                    closeT = setTimeout(() => { closeT = null; gate.gain.setTargetAtTime(0, c.currentTime, 0.08); }, 300);
                 }
             };
             update();
@@ -273,7 +289,7 @@ async function startRig() {
         }
 
         const audio = dest.stream.getAudioTracks()[0];
-        const r: Rig = { ctx, dest, capture, mic, placeholder: null, stopGate, ring: null as any };
+        const r: Rig = { channelId, ctx, dest, capture, mic, placeholder: null, stopGate, ring: null as any };
         r.ring = new ClipRing({
             getStream: () => new MediaStream([videoTrack(r), audio]),
             keepMs: seconds() * 1000 + 1000,
@@ -287,13 +303,20 @@ async function startRig() {
         if (!sys && !warnedAudio) { warnedAudio = true; note(TXT.running(), TXT.runningText() + " " + TXT.noSystemAudio(), "info", { ms: 12000 }); }
         else note(TXT.running(), TXT.runningText(), "info", { ms: 7000 });
     } catch (e) {
+        aborted = true;
         console.error("[StickerCorner] Clip-Puffer:", e);
     } finally {
         starting = false;
+        if (aborted) {
+            for (const s of [capture, mic]) s?.getTracks().forEach(t => t.stop());
+            ctx?.close().catch(() => { });
+            if (gen !== rigGen) setTimeout(tick, 0); // neuer Stand (z. B. anderer Call): gleich neu prüfen
+        }
     }
 }
 
 function stopRig() {
+    rigGen++;
     const r = rig;
     rig = null;
     if (!r) return;
@@ -336,12 +359,15 @@ const stamp = () => {
 
 export async function saveClip() {
     if (busy) return;
-    if (!rig) { note(TXT.error(), TXT.notInCall(), "error", { ms: 6000 }); return; }
+    tick(); // Call gewechselt? Dann zuerst den alten Puffer verwerfen, nie Stimmen aus dem vorigen Call speichern
+    if (!rig) { note(TXT.error(), starting ? TXT.tooEarly() : TXT.notInCall(), "error", { ms: 6000 }); return; }
+    const r = rig;
     busy = true;
     try {
         const len = seconds();
         note(TXT.saving(), TXT.building(), "work", { progress: 0.05 });
-        const pieces = await rig.ring.flush();
+        const pieces = await r.ring.flush();
+        if (rig !== r) throw new Error("notInCall"); // während des Abschließens Call verlassen/gewechselt
         const segs = await Promise.all(pieces.map(async p => ({ data: new Uint8Array(await p.blob.arrayBuffer()), seconds: (p.end - p.start) / 1000, width: p.width, height: p.height })));
         let total = segs.reduce((s, x) => s + x.seconds, 0);
         while (segs.length > 1 && total - segs[0].seconds >= len) total -= segs.shift()!.seconds;
@@ -361,7 +387,7 @@ export async function saveClip() {
             note(TXT.saving(), TXT.shrinking(mb(limit)), "work", { progress: 0.5 });
             data = await shrink(res.path, target, p => note(TXT.saving(), TXT.shrinking(mb(limit)), "work", { progress: 0.5 + p * 0.5 }));
         } else {
-            data = await Native.clipRead(res.path);
+            data = await Native.clipRead();
         }
         if (!data?.length) throw new Error("failed");
         if (data.length > limit) throw new Error("stillTooBig");
@@ -422,6 +448,11 @@ async function hotkeyLoop() {
     if (localKey) { document.removeEventListener("keydown", localKey, true); localKey = null; }
     if (!settings.store.clips || !settings.store.clipConsent) { await Native.clipHotkeySet(null); return; }
     const key = hotkey();
+    if (!validClipHotkey(key)) {
+        // ungültig (alter gespeicherter Wert): nichts global anmelden, keine einzelne Taste systemweit schlucken
+        await Native.clipHotkeySet(null);
+        return;
+    }
     const ok = await Native.clipHotkeySet(key).catch(() => false);
     if (gen !== hotkeyGen) return;
     if (!ok) {
@@ -470,24 +501,43 @@ function askConsent() {
 
 let watch: ReturnType<typeof setInterval> | null = null;
 
+let hotkeyDebounce: ReturnType<typeof setTimeout> | null = null;
+
+/** Voice-Kanal, in dem der Puffer laufen soll (null = keiner: aus, ohne Einverständnis oder in keinem Call) */
+function wantedChannel(): string | null {
+    if (!settings.store.clips || !settings.store.clipConsent) return null;
+    return SelectedChannelStore.getVoiceChannelId() ?? null;
+}
+
 function tick() {
-    const want = !!settings.store.clips && !!settings.store.clipConsent && !!SelectedChannelStore.getVoiceChannelId();
-    if (want && !rig) startRig();
-    else if (!want && rig) stopRig();
+    const want = wantedChannel();
+    // anderer Call als der, für den der Puffer läuft → verwerfen (sonst landen Stimmen aus Call A im Clip aus Call B)
+    if (rig && rig.channelId !== want) stopRig();
+    if (want && !rig) startRig(want);
 }
 
 function refresh() {
-    stopRig(); // neue Länge/Quelle gilt sofort; tick startet neu, wenn nötig
+    stopRig(); // neue Quelle gilt sofort; tick startet neu, wenn nötig
     hotkeyLoop();
     tick();
 }
 
+const onVoiceChange = () => tick();
+
 export function startClips() {
     onClipSettingChanged((key, value) => {
         if (key === "clips" && value === true && !settings.store.clipConsent) { askConsent(); return; }
+        if (key === "clipHotkey") {
+            // nur den Hotkey neu anmelden, Puffer behalten; kurz warten, bis fertig getippt ist (F1 auf dem Weg zu F12)
+            if (hotkeyDebounce) clearTimeout(hotkeyDebounce);
+            hotkeyDebounce = setTimeout(() => { hotkeyDebounce = null; hotkeyLoop(); }, 1200);
+            return;
+        }
+        if (key === "clipSeconds") { rig?.ring.setKeepMs(seconds() * 1000 + 1000); return; } // Länge gilt beim nächsten Speichern
         refresh();
     });
     hotkeyLoop();
+    SelectedChannelStore.addChangeListener?.(onVoiceChange); // Call-Wechsel sofort, nicht erst beim nächsten Takt
     watch = setInterval(tick, 1500);
     tick();
 }
@@ -495,6 +545,9 @@ export function startClips() {
 export function stopClips() {
     if (watch) clearInterval(watch);
     watch = null;
+    if (hotkeyDebounce) clearTimeout(hotkeyDebounce);
+    hotkeyDebounce = null;
+    SelectedChannelStore.removeChangeListener?.(onVoiceChange);
     hotkeyGen++;
     if (localKey) { document.removeEventListener("keydown", localKey, true); localKey = null; }
     Native.clipHotkeySet(null).catch(() => { });

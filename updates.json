@@ -1,6 +1,20 @@
 {
-    "version": "1.18.0",
+    "version": "1.18.1",
     "news": [
+        {
+            "version": "1.18.1",
+            "date": "2026-12-03",
+            "items": {
+                "en": [
+                    "🎬 Clips: switching to another call now clears the buffer, so a clip never contains voices from the previous call",
+                    "The clip hotkey is only registered once it's complete (modifier + key, or an F key) – changing it no longer clears the buffer. On Mac, clips only ask for the picture (no system sound)"
+                ],
+                "de": [
+                    "🎬 Clips: Wechselst du in einen anderen Call, wird der Puffer gelöscht – ein Clip enthält nie Stimmen aus dem vorigen Call",
+                    "Der Clip-Hotkey wird erst angemeldet, wenn er vollständig ist (Modifier + Taste oder eine F-Taste) – Ändern leert den Puffer nicht mehr. Auf dem Mac fragen Clips nur das Bild an (kein Ton des Systems)"
+                ]
+            }
+        },
         {
             "version": "1.18.0",
             "date": "2026-12-03",

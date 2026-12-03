@@ -148,10 +148,10 @@ export async function clipBuild(_: IpcMainInvokeEvent, input: { segments: ClipSe
     }
 }
 
-/** Liest den fertigen Clip und räumt den Ordner weg */
-export async function clipRead(_: IpcMainInvokeEvent, path: string): Promise<Uint8Array | null> {
-    if (!lastDir || !path.startsWith(lastDir)) return null; // nur eigene Ausgaben
-    try { return new Uint8Array(await readFile(path)); } catch { return null; }
+/** Liest den zuletzt gebauten Clip. Kein Pfad vom Renderer: gelesen wird nur die eigene Ausgabe clip.mp4. */
+export async function clipRead(_: IpcMainInvokeEvent): Promise<Uint8Array | null> {
+    if (!lastDir) return null;
+    try { return new Uint8Array(await readFile(join(lastDir, "clip.mp4"))); } catch { return null; }
 }
 
 export async function clipCleanup(_: IpcMainInvokeEvent) {
