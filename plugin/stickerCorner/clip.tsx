@@ -18,6 +18,7 @@ import { ChannelStore, DraftType, Modal, openModal, SelectedChannelStore, Upload
 
 import { CLIP_PCM_PROCESSOR, CLIP_PCM_WORKLET } from "./clipAudioWorklet";
 import { ClipRing } from "./clipRing";
+import { voiceFxActive } from "./voiceFx";
 import { lang } from "./i18n";
 import { closeNotice, notice, NoticeOpts, Tone } from "./notice";
 import { onClipSettingChanged, settings, validClipHotkey } from "./settings";
@@ -325,6 +326,9 @@ async function startRig(channelId: string) {
                 try {
                     const me = UserStore.getCurrentUser()?.id;
                     on = !MediaEngineStore.isSelfMute?.() && !MediaEngineStore.isSelfDeaf?.() && (SpeakingStore.isSpeaking?.(me) ?? true);
+                    // Stimmverzerrer an + Ton-Helfer: Die verzerrte Stimme spielt Discord selbst ins virtuelle Kabel, der Helfer
+                    // nimmt sie mit Discords Prozessbaum schon auf – das Mikrofon dazu gäbe die eigene Stimme doppelt.
+                    if (pcm && voiceFxActive()) on = false;
                 } catch { }
                 if (on) {
                     if (closeT) { clearTimeout(closeT); closeT = null; }

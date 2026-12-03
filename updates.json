@@ -1,6 +1,20 @@
 {
-    "version": "1.20.1",
+    "version": "1.20.2",
     "news": [
+        {
+            "version": "1.20.2",
+            "date": "2026-12-03",
+            "items": {
+                "en": [
+                    "🎬 Clip: the voices of the others in the call are now always in the clip, no matter which output device Discord plays on (Windows 10 2004+ / 11). Game sound and other apps are recorded too",
+                    "Music apps (Spotify, Apple Music, TIDAL, Deezer …) stay out of the clip by default – new setting “Music in clips” turns them on. Audio routers like SteelSeries Sonar, Voicemeeter or OBS are never recorded twice"
+                ],
+                "de": [
+                    "🎬 Clip: Die Stimmen der anderen im Call sind jetzt immer im Clip, egal auf welchem Ausgabegerät Discord spielt (Windows 10 2004+ / 11). Spiel-Ton und andere Programme kommen auch mit",
+                    "Musik-Programme (Spotify, Apple Music, TIDAL, Deezer …) bleiben standardmäßig draußen – die neue Einstellung „Musik im Clip“ nimmt sie mit. Ton-Umleiter wie SteelSeries Sonar, Voicemeeter oder OBS werden nie doppelt aufgenommen"
+                ]
+            }
+        },
         {
             "version": "1.20.1",
             "date": "2026-12-03",
