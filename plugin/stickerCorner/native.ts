@@ -54,7 +54,9 @@ export const vcCancel = (_: IpcMainInvokeEvent, id: string) => VC.vcCancel(id);
 export const vcInstallFfmpeg = (_: IpcMainInvokeEvent) => VC.vcInstallFfmpeg();
 
 // Clip-Knopf: letzte 30 s aus Call/Stream (Logik in clipNative.ts)
-export const { clipSource, clipHotkeySet, clipHotkeyWait, clipBuild, clipRead, clipCleanup } = Clip;
+export const { clipSource, clipHotkeySet, clipHotkeyWait, clipBuild, clipRead, clipCleanup, clipAudioRead, clipAudioStop } = Clip;
+// Ton-Helfer: nur der Schalter „Musik“ kommt vom Renderer, exe und Argumente sind fest (Hash-Prüfung vor jedem Start)
+export const clipAudioStart = (e: IpcMainInvokeEvent, opts: { music: boolean; }) => Clip.clipAudioStart(e, { music: !!opts?.music });
 
 // Stimmverzerrer: virtuelles Kabel installieren (Logik in voiceFxNative.ts)
 export const vfxInstallCable = (_: IpcMainInvokeEvent) => VFX.vfxInstallCable();
