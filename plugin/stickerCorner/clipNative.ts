@@ -175,6 +175,18 @@ export const CLIP_MUSIC_EXES = [
     "foobar2000.exe", "musicbee.exe", "aimp.exe", "winamp.exe", "youtube music.exe", "youtube music desktop app.exe", "cider.exe",
 ];
 
+/**
+ * Ton-Umleiter: spielen den Ton anderer Programme (auch Spotify und Discord) noch einmal ab – aufgenommen gäbe das ein
+ * Musik-Leck und doppelten Call-Ton. Darum IMMER draußen, egal wie „Musik im Clip“ steht. Der Helfer kann keine Platzhalter,
+ * also jede Variante ausgeschrieben.
+ */
+export const CLIP_REROUTE_EXES = [
+    "vos capture.exe",
+    "steelseriessonar.exe", "steelseriesengine.exe", "steelseriesgg.exe",
+    "voicemeeter.exe", "voicemeeterpro.exe", "voicemeeter8.exe", "voicemeeter8x64.exe", "voicemeeter_x64.exe", "voicemeeterpro_x64.exe",
+    "audiorelay.exe", "obs64.exe", "nvidia broadcast.exe",
+];
+
 const AUDIO_BYTES_PER_SEC = 48000 * 2 * 4;
 /** Höchstens 2 s puffern: liest der Renderer nicht (hängt), wird das Älteste verworfen statt endlos Speicher zu belegen */
 const AUDIO_MAX_BYTES = AUDIO_BYTES_PER_SEC * 2;
@@ -234,7 +246,7 @@ export async function clipAudioEnsureExe(): Promise<string | null> {
 
 /**
  * Startet den Ton-Helfer (ein laufender wird vorher beendet). Wartet auf "ready" (höchstens 8 s).
- * music=false → Musik-Programme (CLIP_MUSIC_EXES) bleiben draußen. Fehlschlag → Renderer nimmt den alten Weg (Desktop-Loopback).
+ * Ton-Umleiter (CLIP_REROUTE_EXES) bleiben immer draußen, bei music=false zusätzlich die Musik-Programme (CLIP_MUSIC_EXES). Fehlschlag → Renderer nimmt den alten Weg (Desktop-Loopback).
  */
 export async function clipAudioStart(_: IpcMainInvokeEvent | null, opts: { music: boolean; }): Promise<ClipAudioStartResult> {
     if (process.platform !== "win32") return { ok: false, reason: "mac" };
@@ -243,8 +255,8 @@ export async function clipAudioStart(_: IpcMainInvokeEvent | null, opts: { music
     const exe = await clipAudioEnsureExe();
     if (gen !== audioGen) return { ok: false, reason: "failed" }; // inzwischen gestoppt oder neu gestartet
     if (!exe) return { ok: false, reason: "hash" };
-    const args = ["--include-tree", String(process.pid), "--others", "on"];
-    if (!opts?.music) args.push("--exclude-exe", CLIP_MUSIC_EXES.join(","));
+    const exclude = opts?.music ? CLIP_REROUTE_EXES : [...CLIP_REROUTE_EXES, ...CLIP_MUSIC_EXES];
+    const args = ["--include-tree", String(process.pid), "--others", "on", "--exclude-exe", exclude.join(",")];
     let proc: ChildProcess;
     try {
         proc = spawn(exe, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });

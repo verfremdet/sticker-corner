@@ -55,13 +55,15 @@ node tests/clipAudio/worklet.test.mjs <Vencord-Ordner mit node_modules>    # Jit
 
 ### Ergebnis vom 03.12.2026 (Helfer 60b8d3a0…2f14)
 
+Ton-Umleiter bleiben immer draußen, auch mit music=true: vos capture.exe, SteelSeries Sonar/Engine/GG, Voicemeeter (alle Varianten ausgeschrieben), audiorelay.exe, obs64.exe und NVIDIA Broadcast.exe. Sie spielen den Ton anderer Programme noch einmal ab. Aufgenommen ergäbe das ein Spotify-Leck und doppelten Call-Ton.
+
 | Fall | A 440 Hz, Nicht-Standard-Gerät | B 1000 Hz, spotify.exe | aufgenommene Programme |
 |---|---|---|---|
-| Referenz: music=false, ohne Ton B | −20,0 dBFS | −80,1 dBFS (Grundrauschen anderer Programme) | 8, ohne spotify.exe |
-| music=false (Standard) | **−20,4** ✓ drin | **−53,0** ✓ raus | 8, ohne spotify.exe |
-| music=true | **−20,0** ✓ drin | **−20,0** ✓ drin | 10, mit spotify.exe |
+| Referenz: music=false, ohne Ton B | −20,0 dBFS | −152,3 dBFS | 7, ohne spotify.exe, kein Umleiter |
+| music=false (Standard) | **−20,0** ✓ drin | **−76,4** ✓ raus | 7, ohne spotify.exe, kein Umleiter |
+| music=true | **−20,0** ✓ drin | **−20,0** ✓ drin | 9, mit spotify.exe, kein Umleiter |
 
-- In vier Läufen lag B bei music=false zwischen −53 und −80 dBFS, die Referenz ohne Ton B zwischen −74 und −86. Das ist kein Leck: spotify.exe stand in keinem Lauf in der Quellenliste, und eine Einzelaufnahme jeder Quelle bei laufendem Ton B ergab höchstens −96,7 dBFS bei 1000 Hz. Der Rest kommt von Programmen, die gerade Ton machen (vos capture.exe, RMS −40 dBFS). Darum prüft der Test die Quellenliste und „mindestens 30 dB unter music=true“, keine feste Schwelle.
-
-- Ton A lief auf „Steam Streaming Speakers“, Standardgerät war „System (TC-HELICON GoXLR)“. Strom über `clipAudioRead` alle 40 ms: 384 073–384 776 Byte/s (Soll 384 000).
-- Verzögerung Tonstart (Kind des Discord-Prozesses) → PCM im Renderer: 126–173 ms, Mittel 143 ms (darin ~33 ms Windows-Ausgabeweg und 100 ms fester Nachlauf des Helfers). Das Worklet hält danach genau 150 ms (worklet.test: 153 ms) → zusammen ≈ 255 ms hinter dem Hören, das Mikrofon liegt 250 ms + Eingabepuffer hinter dem Sprechen.
+- **Rest bei music=false:** Der Rest von −54 bis −76 dBFS bei 1000 Hz ist kein Leck. Er stammt aus dem laufenden Discord des Nutzers (Call-Ton, RMS −15 dBFS, bei 1000 Hz −65 dBFS), und Discord soll im Clip sein. Belegt ist das mit einer Einzelaufnahme jeder Quelle bei laufendem Ton B: Ton B kam aus keiner Quelle. Darum prüft der Test die Quellenliste (keine Zeile „add … spotify.exe“ und keine für einen Umleiter) und „mindestens 30 dB unter music=true“, keine feste Schwelle.
+- **Geräte und Strom:** Ton A lief auf „Steam Streaming Speakers“, Standardgerät war „System (TC-HELICON GoXLR)“. Der Strom über `clipAudioRead` alle 40 ms lag bei 383 995–384 690 Byte/s (Soll 384 000).
+- **Verzögerung:** Tonstart (Kind des Discord-Prozesses) bis PCM im Renderer: 126–177 ms, im Mittel 148 ms. Darin stecken ~33 ms Windows-Ausgabeweg und 100 ms fester Nachlauf des Helfers. Das Worklet hält danach genau 150 ms (worklet.test: 153 ms). Zusammen sind das ≈ 255 ms hinter dem Hören; das Mikrofon liegt 250 ms + Eingabepuffer hinter dem Sprechen.
+- **Bekannte Grenze aus Karte A:** Startet Spotify als Kind eines schon aufgenommenen Prozesses, können bis zu 2 s Musik in den Clip rutschen, bis der nächste Durchgang den Baum herausnimmt.

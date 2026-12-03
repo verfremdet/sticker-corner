@@ -77,10 +77,22 @@ await t("music=false: --include-tree <Discord-PID>, --others on, Musikliste ausg
     assert.ok(!ex.includes("vlc.exe"));
     fake.clipAudioStop();
 });
-await t("music=true: keine Ausschlussliste", async () => {
+const REROUTE = ["vos capture.exe", "steelseriessonar.exe", "steelseriesengine.exe", "steelseriesgg.exe", "voicemeeter.exe", "voicemeeterpro.exe", "voicemeeter8.exe", "voicemeeter8x64.exe", "audiorelay.exe", "obs64.exe", "nvidia broadcast.exe"];
+await t("music=false: Ton-Umleiter (vos capture, Sonar, Voicemeeter, OBS …) ausgeschlossen", async () => {
+    __spawned = [];
+    assert.deepEqual(await fake.clipAudioStart(null, { music: false }), { ok: true });
+    const ex = __spawned[0].args[__spawned[0].args.indexOf("--exclude-exe") + 1].split(",");
+    for (const n of REROUTE) assert.ok(ex.includes(n), n);
+    fake.clipAudioStop();
+});
+await t("music=true: Ton-Umleiter weiter ausgeschlossen, Musik nicht", async () => {
     __spawned = [];
     assert.deepEqual(await fake.clipAudioStart(null, { music: true }), { ok: true });
-    assert.ok(!__spawned[0].args.includes("--exclude-exe"));
+    const a = __spawned[0].args, i = a.indexOf("--exclude-exe");
+    assert.ok(i > 0);
+    const ex = a[i + 1].split(",");
+    for (const n of REROUTE) assert.ok(ex.includes(n), n);
+    assert.ok(!ex.includes("spotify.exe"));
     fake.clipAudioStop();
 });
 await t("Exit 2 vor ready → reason old", async () => {
@@ -114,7 +126,7 @@ await t("zwei Starts kurz nacheinander → nur der zweite läuft", async () => {
     assert.deepEqual(await a, { ok: false, reason: "failed" });
     assert.deepEqual(await b, { ok: true });
     assert.equal(__spawned.length, 1);
-    assert.ok(!__spawned[0].args.includes("--exclude-exe"));
+    assert.ok(!__spawned[0].args.join(" ").includes("spotify.exe"));
     fake.clipAudioStop();
 });
 await t("Read: nur ganze Stereo-Bilder, Rest bleibt; nach Ende null", async () => {
@@ -220,6 +232,8 @@ if (e2e) await t("Ende-zu-Ende: Ton auf Nicht-Standard-Gerät kommt an, spotify.
         assert.equal(spot(off), 0, "music=false: spotify.exe aufgenommen: " + off.sources.join(", "));
         assert.ok(spot(on) >= 1, "music=true: spotify.exe fehlt: " + on.sources.join(", "));
         assert.ok(off.sources.includes("clip-test-tone.exe"), "Ton A (Nicht-Standard-Gerät) fehlt: " + off.sources.join(", "));
+        // Ton-Umleiter nie aufgenommen, auch nicht mit music=true (vos capture.exe läuft beim Nutzer)
+        for (const r of [ref, off, on]) assert.ok(!r.sources.some(x => REROUTE.includes(x.toLowerCase())), "Umleiter aufgenommen: " + r.sources.join(", "));
         assert.ok(off.start.ok && on.start.ok, "Start: " + JSON.stringify([off.start, on.start]));
         lat = await ask({ cmd: "latency", tone, device: pick.id, runs: 5 });
         table.push(
@@ -243,7 +257,7 @@ if (readStats) console.log("\nRead: 1 s → " + readStats.oneSecond + " Byte (So
 if (table.length) {
     console.log("\n| Fall | A 440 Hz, Nicht-Standard-Gerät (dBFS) | erwartet | B 1000 Hz, spotify.exe (dBFS) | erwartet | Strom (Byte/s) | aufgenommene Programme |");
     console.log("|---|---|---|---|---|---|---|");
-    for (const r of table) console.log("| " + r.fall + " | " + r.a.toFixed(1) + (r.okA ? " ✓" : " ✗") + " | " + r.expA + " | " + r.b.toFixed(1) + (r.okB ? " ✓" : " ✗") + " | " + r.expB + " | " + Math.round(r.bytes) + " | " + r.src.length + ", spotify.exe " + (r.src.some(x => x.toLowerCase() === "spotify.exe") ? "ja" : "nein") + " |");
+    for (const r of table) console.log("| " + r.fall + " | " + r.a.toFixed(1) + (r.okA ? " ✓" : " ✗") + " | " + r.expA + " | " + r.b.toFixed(1) + (r.okB ? " ✓" : " ✗") + " | " + r.expB + " | " + Math.round(r.bytes) + " | " + r.src.length + ", spotify.exe " + (r.src.some(x => x.toLowerCase() === "spotify.exe") ? "ja" : "nein") + ", Umleiter " + (r.src.filter(x => REROUTE.includes(x.toLowerCase())).join("/") || "keiner") + " |");
 }
 if (lat?.runs) {
     const ok = lat.runs.filter(Boolean), avg = k => Math.round(ok.reduce((s, x) => s + x[k], 0) / Math.max(ok.length, 1));
