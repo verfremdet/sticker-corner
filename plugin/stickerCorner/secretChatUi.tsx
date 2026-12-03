@@ -53,6 +53,9 @@ const TXT = {
     otherDevice: () => de() ? "weiteres Gerät" : "other device",
     noKey: () => de() ? "noch kein Schlüssel – braucht Sticker Corner und muss den Geheimchat annehmen" : "no key yet – needs Sticker Corner and has to accept the secret chat",
     resend: () => de() ? "Meinen Schlüssel erneut senden" : "Send my key again",
+    forget: () => de() ? "Schlüssel vergessen und neu suchen" : "Forget keys and search again",
+    barFailed: () => de() ? "Geheimchat-Zustand ließ sich nicht laden – in DMs wird gerade nichts gesendet" : "Couldn't load the secret chat state – nothing is sent in DMs right now",
+    retry: () => de() ? "Erneut versuchen" : "Try again",
     close: () => de() ? "Schließen" : "Close",
     since: (ts: number) => (de() ? "seit " : "since ") + new Date(ts).toLocaleDateString(de() ? "de-DE" : "en-US"),
 };
@@ -80,7 +83,7 @@ export const SecretChatButton: ChatBarButtonFactory = ({ channel, isMainChat }) 
     return (
         <ChatBarButton
             tooltip={on ? S.TXT.tipOn() : S.TXT.tipOff()}
-            onClick={() => on ? S.turnOff(channel.id) : void S.turnOn(channel)}
+            onClick={() => void (on ? S.turnOff(channel.id) : S.turnOn(channel))}
             onContextMenu={e => { e.preventDefault(); openSafety(channel); }}
         >
             <LockIcon open={!on} className={cl("secret-button", on && "secret-button-on")} />
@@ -91,7 +94,15 @@ export const SecretChatButton: ChatBarButtonFactory = ({ channel, isMainChat }) 
 // ---------- Leiste über dem Eingabefeld ----------
 export function SecretBar({ channel }: { channel: any; }) {
     useSecret();
-    if (!S.isSecretChannel(channel) || !S.isOn(channel.id)) return null;
+    if (!S.isSecretChannel(channel)) return null;
+    if (S.loadState() === "failed") return (
+        <div className={cl("secret-bar", "secret-bar-wait")}>
+            <LockIcon width={14} height={14} className={cl("secret-bar-icon")} />
+            <span className={cl("secret-bar-text")}>{TXT.barFailed()}</span>
+            <button className={cl("secret-bar-link")} onClick={() => void S.load()}>{TXT.retry()}</button>
+        </div>
+    );
+    if (!S.isOn(channel.id)) return null;
     const missing = S.missingUsers(channel);
     const peers = (channel.recipients ?? []).filter((id: string) => id !== UserStore.getCurrentUser()?.id).map(S.userName).join(", ");
     const wait = missing.length > 0;
@@ -100,7 +111,7 @@ export function SecretBar({ channel }: { channel: any; }) {
             <LockIcon width={14} height={14} className={cl("secret-bar-icon")} />
             <span className={cl("secret-bar-text")}>{wait ? TXT.barWait(missing.map(S.userName).join(", ")) : TXT.barOn(peers)}</span>
             <button className={cl("secret-bar-link")} onClick={() => openSafety(channel)}>{TXT.numbers()}</button>
-            <button className={cl("secret-bar-link")} onClick={() => S.turnOff(channel.id)}>{TXT.off()}</button>
+            <button className={cl("secret-bar-link")} onClick={() => void S.turnOff(channel.id)}>{TXT.off()}</button>
         </div>
     );
 }
@@ -220,6 +231,9 @@ function SafetyModal({ channel, modalProps }: { channel: any; modalProps: Render
                         {S.devicesOf(id).length
                             ? S.devicesOf(id).map((d, i) => <DeviceRow key={d.id} pub={d.pub} label={dev(d, (de() ? "Gerät " : "Device ") + (i + 1))} />)
                             : <div className={cl("secret-dev-none")}>{TXT.noKey()}</div>}
+                        {S.devicesOf(id).length > 0 && (
+                            <button className={cl("secret-bar-link")} onClick={() => { S.forgetUser(id); void S.searchKeys(channel.id); }}>{TXT.forget()}</button>
+                        )}
                     </div>
                 ))}
             </div>

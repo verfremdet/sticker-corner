@@ -11,11 +11,11 @@ const vencord = process.argv[2];
 if (!vencord) { console.error("Aufruf: node build.mjs <Vencord-Ordner>"); process.exit(2); }
 const { build } = createRequire(join(resolve(vencord), "package.json"))("esbuild");
 const map = { "@api/DataStore": "datastore.js", "@api/MessageUpdater": "updater.js", "@webpack/common": "common.js", "./i18n": "i18n.js", "./notice": "notice.js" };
-for (const name of ["A", "A2", "B", "B2", "C"]) {
+for (const name of ["A", "A2", "B", "B2", "B3", "B4", "B5", "C"]) {
     await build({
         entryPoints: [join(here, "../../plugin/stickerCorner/secretChat.ts")], bundle: true, format: "esm", platform: "neutral",
         outfile: join(here, "out", "client" + name + ".mjs"), define: { __ENV__: "globalThis.__env" + name },
         plugins: [{ name: "stubs", setup(b) { b.onResolve({ filter: /.*/ }, a => map[a.path] ? { path: join(here, "stubs", map[a.path]) } : null); } }],
     });
 }
-console.log("gebaut: tests/secretChat/out/client{A,A2,B,B2,C}.mjs");
+console.log("gebaut: tests/secretChat/out/client{A,A2,B,B2,B3,B4,B5,C}.mjs");

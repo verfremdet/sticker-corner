@@ -5,12 +5,11 @@
  */
 
 import { classNameFactory } from "@utils/css";
-import { sendMessage } from "@utils/discord";
 import { Channel } from "@vencord/discord-types";
 import { Alerts, GuildMemberStore, MessageStore, RestAPI, showToast, useEffect, useReducer, useRef, useState, UserStore, useStateFromStores } from "@webpack/common";
 
 import { lang } from "../i18n";
-import { findSticker, prepareSticker, sendSticker } from "../store";
+import { findSticker, prepareSticker, sendSticker, sendText } from "../store";
 import { play, preloadSounds } from "../sounds";
 import { GATEKEEPERS, GREET_STICKER_RE, GREET_TEXT, GUILD_ID, VISIBLE_SUGGESTIONS } from "./config";
 import { BingoBoard, useBingo } from "./bingo";
@@ -246,7 +245,8 @@ export function TicketBar({ channel }: { channel: Channel; }) {
     };
 
     const send = (content: string) => {
-        try { sendMessage(channel.id, { content }); } catch { showToast({ text: tt("sendFailed"), variant: "critical" }); }
+        // goes through the secret-chat check like every send (ticket channels are server channels → plain)
+        sendText(channel.id, content).catch(() => showToast({ text: tt("sendFailed"), variant: "critical" }));
     };
 
     const greet = async () => {

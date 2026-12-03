@@ -12,9 +12,8 @@ import { markSentByCorner } from "./autoSteal";
 import { lang, t } from "./i18n";
 import { settings } from "./settings";
 import { cl } from "./StickerCorner";
-import { myCount, prepareSticker, sendSticker, smallUrl, useStickers } from "./store";
+import { myCount, prepareSticker, sendSticker, sendText, smallUrl, useStickers } from "./store";
 import { favoriteGifs, isCounterMoment, markBroken, Suggestion, suggest } from "./suggest";
-import { sendMessage } from "@utils/discord";
 
 const KEY = "StickerCorner_fitsBar";
 const MIN = 34, MAX = 120;
@@ -99,7 +98,7 @@ export function FitsBar({ channel }: { channel: Channel; }) {
 
     const send = (f: Suggestion) => {
         if (f.sticker) sendSticker(f.sticker, channel.id);
-        else if (f.gif) { markSentByCorner(f.gif.url); sendMessage(channel.id, { content: f.gif.url }); }
+        else if (f.gif) { markSentByCorner(f.gif.url); void sendText(channel.id, f.gif.url); }
         setTimeout(() => setTick(n => n + 1), 300);
     };
 

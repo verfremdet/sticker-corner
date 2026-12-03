@@ -5,11 +5,13 @@
 import * as DataStore from "@api/DataStore";
 import { CloudUpload as TCloudUpload } from "@vencord/discord-types";
 import { CloudUploadPlatform } from "@vencord/discord-types/enums";
+import { sendMessage } from "@utils/discord";
 import { PluginNative } from "@utils/types";
 import { findLazy } from "@webpack";
 import { ChannelStore, Constants, FluxDispatcher, MessageActions, PendingReplyStore, PermissionsBits, PermissionStore, RestAPI, showToast, SnowflakeUtils, useEffect, useState } from "@webpack/common";
 
 import { t } from "./i18n";
+import { mayPrepareUpload, sealFile, sealText, secretMode } from "./secretChat";
 import { settings } from "./settings";
 import { learn, safeFileName, setStickerList } from "./suggest";
 
@@ -316,8 +318,25 @@ async function stickerFile(s: Sticker): Promise<File> {
     return new File([blob], `${safeFileName(s.name)}.${fileName.split(".").pop()}`, { type: blob.type });
 }
 
-/** Sends any file through Discord's own send path (shows up instantly, Discord uploads it) */
+/** Sends a text (e.g. a GIF link) – in a secret chat encrypted, never in the open. false = not sent */
+export async function sendText(channelId: string, content: string): Promise<boolean> {
+    const sealed = await sealText(channelId, content);
+    if (sealed == null) return false;
+    sendMessage(channelId, { content: sealed });
+    return true;
+}
+
+/** Sends any file through Discord's own send path (shows up instantly, Discord uploads it).
+ *  In a secret chat the file is encrypted first (or not sent at all). */
 export function sendFileNow(file: File, channelId: string): boolean {
+    void (async () => {
+        const sealed = await sealFile(channelId, file);
+        if (sealed) sendFileDirect(sealed, channelId);
+    })();
+    return true;
+}
+
+function sendFileDirect(file: File, channelId: string) {
     const reply = PendingReplyStore.getPendingReply(channelId);
     if (reply) FluxDispatcher.dispatch({ type: "DELETE_PENDING_REPLY", channelId });
     const messageReference = reply ? MessageActions.getSendMessageOptionsForReply(reply)?.messageReference : undefined;
@@ -332,7 +351,6 @@ export function sendFileNow(file: File, channelId: string): boolean {
         return true;
     } catch {
         uploadFile(file, channelId, "");
-        return true;
     }
 }
 
@@ -345,6 +363,8 @@ export function warmBlobs(list: Sticker[]) {
 
 /** Start loading + uploading in the background (hover/focus). Each upload is used once. */
 export function prepareSticker(s: Sticker, channelId: string) {
+    // secret chat (or not sure yet): never upload in the open ahead of time
+    if (!mayPrepareUpload(channelId)) return;
     const key = `${channelId}:${sendFileOf(s)}`;
     const now = Date.now();
     for (const [k, v] of prepared) if (now - v.at > PREPARE_TTL) prepared.delete(k);
@@ -373,6 +393,10 @@ export async function sendSticker(sticker: Sticker, channelId: string): Promise<
     remember(sticker.id);
     learn(channelId, `s:${sticker.id}`); // "Fits right now" learns: in this chat context I used this sticker
 
+    // secret chat: the image goes out encrypted (.sc1) or not at all – never a prepared plain upload
+    const mode = await secretMode(channelId);
+    if (mode === "block") return false;
+
     const reply = PendingReplyStore.getPendingReply(channelId);
     if (reply) FluxDispatcher.dispatch({ type: "DELETE_PENDING_REPLY", channelId });
     const messageReference = reply ? MessageActions.getSendMessageOptionsForReply(reply)?.messageReference : undefined;
@@ -382,7 +406,8 @@ export async function sendSticker(sticker: Sticker, channelId: string): Promise<
     prepared.delete(key);
 
     let upload: TCloudUpload | null = null;
-    if (ready && Date.now() - ready.at < PREPARE_TTL && await ready.done) upload = ready.upload;
+    let sealed: File | null = null;
+    if (mode === "plain" && ready && Date.now() - ready.at < PREPARE_TTL && await ready.done) upload = ready.upload;
     if (!upload) {
         // not prepared: hand Discord a fresh upload – it shows the "sending" message right away and uploads itself
         let file: File;
@@ -391,6 +416,11 @@ export async function sendSticker(sticker: Sticker, channelId: string): Promise<
         } catch {
             showToast({ text: t("loadFailed"), variant: "critical" });
             return false;
+        }
+        if (mode === "secret") {
+            sealed = await sealFile(channelId, file);
+            if (!sealed) return false;
+            file = sealed;
         }
         upload = new CloudUpload({ file, isThumbnail: false, platform: CloudUploadPlatform.WEB }, channelId);
     }
@@ -404,10 +434,10 @@ export async function sendSticker(sticker: Sticker, channelId: string): Promise<
         );
     } catch (e) {
         console.warn("[StickerCorner] native send failed, falling back:", e);
-        const up = await stickerFile(sticker).then(f => cloudUpload(f, channelId)).catch(() => null);
+        const up = await (sealed ? Promise.resolve(sealed) : stickerFile(sticker)).then(f => cloudUpload(f, channelId)).catch(() => null);
         if (!up || !await postAttachment(channelId, up, "", messageReference ?? null)) return false;
     }
-    reportUse(sticker.id);
+    if (mode === "plain") reportUse(sticker.id);
     return true;
 }
 

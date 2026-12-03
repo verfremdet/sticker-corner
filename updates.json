@@ -1,6 +1,22 @@
 {
-    "version": "1.20.0",
+    "version": "1.20.1",
     "news": [
+        {
+            "version": "1.20.1",
+            "date": "2026-12-03",
+            "items": {
+                "en": [
+                    "🔒 Secret chat: Sticker Corner stickers, GIF links and memes are now sent encrypted too, and Discord's GIF picker sends encrypted links. What can't be encrypted (Discord stickers, voice messages, polls, forwards) is not sent in a secret chat – a message tells you why",
+                    "Safer start: right after Discord starts, nothing goes out in the open before the secret chat settings are loaded. If they can't be loaded, nothing is sent in DMs until “Try again” works",
+                    "Keys only count from unedited messages, and a copied key can no longer lock out its real owner. In the safety numbers you can forget someone's keys and search again"
+                ],
+                "de": [
+                    "🔒 Geheimchat: Sticker aus dem Sticker Corner, GIF-Links und Memes gehen jetzt ebenfalls verschlüsselt raus, Discords GIF-Auswahl schickt verschlüsselte Links. Was sich nicht verschlüsseln lässt (Discord-Sticker, Sprachnachrichten, Umfragen, Weiterleitungen), wird im Geheimchat nicht gesendet – eine Meldung sagt, warum",
+                    "Sicherer Start: Direkt nach dem Discord-Start geht nichts offen raus, bevor die Geheimchat-Einstellungen geladen sind. Lassen sie sich nicht laden, wird in DMs nichts gesendet, bis „Erneut versuchen“ klappt",
+                    "Schlüssel zählen nur aus unbearbeiteten Nachrichten, und ein kopierter Schlüssel kann seinen echten Besitzer nicht mehr aussperren. In den Sicherheitsnummern lassen sich die Schlüssel einer Person vergessen und neu suchen"
+                ]
+            }
+        },
         {
             "version": "1.20.0",
             "date": "2026-12-03",

@@ -13,12 +13,11 @@ import { CategoryChip, categoriesOf, categoryLabel as catLabel, chipsFor } from 
 import { isBarHidden, setBarHidden } from "./fitsBar";
 import { lang, t } from "./i18n";
 import { openEditModal, openNewCategoryModal } from "./editSticker";
-import { sendMessage } from "@utils/discord";
 
 import { openMemeModal } from "./memeText";
 import { favoriteGifs, GifItem, markBroken, markIgnored, suggest } from "./suggest";
 import { SlotMachine } from "./slots";
-import { canPost, myCount, myTop, prepareSticker, sendSticker, smallUrl, Sticker, toggleFavorite, useStickers, warmBlobs } from "./store";
+import { canPost, myCount, myTop, prepareSticker, sendSticker, sendText, smallUrl, Sticker, toggleFavorite, useStickers, warmBlobs } from "./store";
 import { dismissWhatsNew, itemsOf, restartDiscord, runUpdate, useUpdate, useWhatsNew } from "./updater";
 import { VERSION } from "./version";
 
@@ -446,7 +445,7 @@ export function StickerCornerPanel({ channel, close }: Props) {
                     <FitsSection channelId={channel.id}>
                         {fits.map(f => f.sticker
                             ? <Tile key={f.key} sticker={f.sticker} {...handlers} onSend={(st, e) => { usedFit.current = true; onSend(st, e); }} />
-                            : <GifTile key={f.key} gif={f.gif!} onSend={g => { usedFit.current = true; markSentByCorner(g.url); sendMessage(channel.id, { content: g.url }); close(); }} />)}
+                            : <GifTile key={f.key} gif={f.gif!} onSend={g => { usedFit.current = true; markSentByCorner(g.url); void sendText(channel.id, g.url); close(); }} />)}
                     </FitsSection>
                 )}
                 {!narrowed && <Section id="favorites" title={t("favorites", { n: favorites.length })} stickers={favorites} {...handlers} />}

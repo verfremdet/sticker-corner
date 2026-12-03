@@ -1,7 +1,9 @@
 /*
  * Geheimchat – Ablauf-Test ohne Discord: mehrere Clients (A, zweites Gerät A2, B, B nach Neustart B2, C ohne Plugin-
  * Schlüssel) an einem nachgebauten Discord-Server. Prüft Einladung, Annehmen, Senden, Empfangen, Bearbeiten,
- * Verlauf laden (angehalten bis entschlüsselt), weiteres Gerät, Anhänge, Fälschungen und dass nie Klartext rausgeht.
+ * Verlauf laden (angehalten bis entschlüsselt), weiteres Gerät, Anhänge, Fälschungen und dass nie Klartext rausgeht –
+ * auch nicht über Wege am Eingabefeld vorbei (MessageActions, Discords HTTP-Weg), beim Start (Laden noch nicht fertig),
+ * bei kaputtem DataStore oder über eine nachträglich bearbeitete Schlüssel-Nachricht.
  *   node tests/secretChat/build.mjs <Vencord-Ordner> && node tests/secretChat/flow.test.mjs
  */
 import assert from "assert/strict";
@@ -16,6 +18,7 @@ const IDS = { A: "100", B: "200", C: "300" };
 const NAMES = { 100: "Anna", 200: "Ben", 300: "Cem" };
 const EPOCH = 1420070400000n;
 let seq = 0n;
+const snowTs = id => Number((BigInt(id) >> 22n) + EPOCH);
 const snow = () => String(((BigInt(Date.now()) - EPOCH) << 22n) + (seq++ % 4000n));
 const SERVER = { msgs: {}, files: {}, envs: [] };
 
@@ -23,7 +26,7 @@ function deliver(ch, raw, type = "MESSAGE_CREATE") {
     for (const e of SERVER.envs) if (e.channels[ch] && e.online) e.fd.dispatch({ type, channelId: ch, message: structuredClone(raw) });
 }
 function postMsg(author, ch, body) {
-    const raw = { id: snow(), channel_id: ch, author: { id: author, username: NAMES[author] }, content: body.content ?? "", type: 0, attachments: body.attachments ?? [], referenced_message: body.ref ? structuredClone(SERVER.msgs[ch].find(m => m.id === body.ref)) : null };
+    const raw = { id: snow(), channel_id: ch, author: { id: author, username: NAMES[author] }, content: body.content ?? "", type: 0, edited_timestamp: null, attachments: body.attachments ?? [], sticker_ids: body.sticker_ids ?? [], referenced_message: body.ref ? structuredClone(SERVER.msgs[ch].find(m => m.id === body.ref)) : null };
     (SERVER.msgs[ch] ??= []).push(raw);
     deliver(ch, raw);
     return raw;
@@ -31,6 +34,7 @@ function postMsg(author, ch, body) {
 function editMsg(ch, id, content) {
     const raw = SERVER.msgs[ch].find(m => m.id === id);
     raw.content = content;
+    raw.edited_timestamp = new Date().toISOString();
     // Discord liefert die Antwort-Vorschau beim Laden immer mit dem aktuellen Inhalt
     for (const m of SERVER.msgs[ch]) if (m.referenced_message?.id === id) m.referenced_message.content = content;
     deliver(ch, raw, "MESSAGE_UPDATE");
@@ -38,7 +42,7 @@ function editMsg(ch, id, content) {
 
 async function client(name, user, { ds } = {}) {
     const env = {
-        name, me: user, online: true, ds: ds ?? new Map(), notes: [], updates: [], dispatched: [], held: [], uploads: [], uploaded: [], names: NAMES, channels: {},
+        name, me: user, online: true, ds: ds ?? new Map(), notes: [], updates: [], dispatched: [], held: [], uploads: [], uploaded: [], attUploads: [], restErrors: [], names: NAMES, channels: {},
         store: {
             m: {},
             get(ch, id) { return this.m[ch]?.get(id); },
@@ -53,6 +57,7 @@ async function client(name, user, { ds } = {}) {
         },
         server: {
             post: (author, ch, body) => postMsg(author, ch, body),
+            edit: (ch, id, content) => editMsg(ch, id, content),
             search: (ch, q) => (SERVER.msgs[ch] ?? []).filter(m => m.content.split(/[\s|]+/).includes(q)).map(m => [structuredClone(m)]),
         },
     };
@@ -72,6 +77,9 @@ async function send(c, ch, text, props = {}) {
 }
 const plainLeaks = (ch, ...texts) => (SERVER.msgs[ch] ?? []).filter(m => texts.some(t => m.content.includes(t)));
 const lastNote = c => c.env.notes.at(-1) ?? {};
+
+// Cem schreibt in der Gruppe ganz früh eine harmlose Nachricht – später bearbeitet er sie (Test 26)
+const cOld = postMsg(IDS.C, "g1", { content: "hallo zusammen" });
 
 // ---------- Clients ----------
 const A = await client("A", IDS.A), B = await client("B", IDS.B);
@@ -135,7 +143,7 @@ await t("6 B antwortet (mit Antwort-Bezug) → A liest", async () => {
     assert.equal(A.env.store.get("dm1", m2.id).referenced_message.content, "Treffen um 8 am Hafen 🔐", "Antwort-Vorschau sofort aus dem Zwischenspeicher");
 });
 
-await t("7 Bearbeiten: verschlüsselte Nachricht bleibt verschlüsselt; offene bleibt offen", async () => {
+await t("7 Bearbeiten: verschlüsselte Nachricht bleibt verschlüsselt; im Geheimchat wird auch eine offene verschlüsselt", async () => {
     const e = { content: "Treffen um 9" };
     assert.equal(await A.mod.onSecretEdit("dm1", m1.id, e), undefined);
     assert.ok(e.content.startsWith("🔒sc1."));
@@ -143,8 +151,9 @@ await t("7 Bearbeiten: verschlüsselte Nachricht bleibt verschlüsselt; offene b
     await sleep(40);
     assert.equal(A.env.store.get("dm1", m1.id).content, "Treffen um 9");
     assert.equal(B.env.store.get("dm1", m1.id).content, "Treffen um 9");
-    const p = { content: "offen" };
-    assert.equal(await A.mod.onSecretEdit("dm1", "999", p), undefined); assert.equal(p.content, "offen");
+    // im eingeschalteten Chat wird auch eine ältere offene Nachricht beim Bearbeiten verschlüsselt
+    const p = { content: "offen bearbeitet im Geheimchat" };
+    assert.equal(await A.mod.onSecretEdit("dm1", "999", p), undefined); assert.ok(p.content.startsWith("🔒sc1."));
 });
 
 await t("8 Lokale Vorschau (optimistic) behält das Chiffrat – Erneut-Senden schickt nie Klartext", async () => {
@@ -156,27 +165,28 @@ await t("8 Lokale Vorschau (optimistic) behält das Chiffrat – Erneut-Senden s
 });
 
 await t("9 Ausschalten → wieder offen senden", async () => {
-    A.mod.turnOff("dm1");
+    await A.mod.turnOff("dm1");
     const r = await send(A, "dm1", "jetzt offen");
     assert.equal(r.content, "jetzt offen");
+    const p = { content: "offen bleibt offen" };
+    assert.equal(await A.mod.onSecretEdit("dm1", "998", p), undefined); assert.equal(p.content, "offen bleibt offen", "Chat aus, Nachricht offen → bleibt offen");
     await A.mod.turnOn(A.env.channels.dm1); // schon angekündigt → keine zweite Schlüssel-Nachricht
     assert.equal(SERVER.msgs.dm1.filter(m => m.content.includes("sck1 ") && m.author.id === IDS.A).length, 1);
 });
 
-await t("10 Fälschung: C kopiert A's Chiffrat und A's Schlüssel-Nachricht → B zeigt nichts davon als C's Klartext", async () => {
+await t("10 Fälschung: C kopiert A's Chiffrat und A's Schlüssel-Nachricht → B zeigt nichts davon als C's Klartext, A bleibt lesbar", async () => {
     const C = await client("C", IDS.C);
     C.env.channels.dm1 = { id: "dm1", type: 1, recipients: ["200"] }; // Testaufbau: C schreibt in denselben Kanal
     const ann = SERVER.msgs.dm1.find(m => m.content.includes("sck1 ") && m.author.id === IDS.A);
     postMsg(IDS.C, "dm1", { content: ann.content });
     const copy = postMsg(IDS.C, "dm1", { content: m1.content });
     await sleep(60);
-    assert.equal(B.mod.devicesOf(IDS.C).length, 0, "A's Schlüssel wird C nicht zugeordnet");
+    assert.equal(B.mod.devicesOf(IDS.A).length, 1, "A behält seinen Schlüssel");
     assert.ok(B.env.store.get("dm1", copy.id).content.startsWith("🔒sc1."), "Kopie bleibt Chiffrat");
     assert.equal(B.mod.messageState(copy.id).st, "fail");
-    // frischer Client lädt den Verlauf neu→alt: die Kopie (jünger) kommt zuerst – trotzdem gehört der Schlüssel A
-    const msgs = structuredClone(SERVER.msgs.dm1).reverse();
-    const own = msgs.findIndex(m => m.author.id === IDS.A && m.content.includes("sck1 ")), cp = msgs.findIndex(m => m.author.id === IDS.C && m.content.includes("sck1 "));
-    assert.ok(cp < own, "Kopie steht vor dem Original");
+    const r = await send(A, "dm1", "nach der Fälschung");
+    await sleep(50);
+    assert.equal(B.env.store.get("dm1", r.id).content, "nach der Fälschung", "B liest A weiter");
 });
 
 await t("11 Zu lang verschlüsselt → nicht gesendet, Hinweis zum Kürzen", async () => {
@@ -282,10 +292,211 @@ await t("16 Gruppen-DM: fehlt einer, wird nicht gesendet; mit allen Schlüsseln 
     assert.equal(plainLeaks("g1", "an alle").length, 0);
 });
 
-await t("17 Nie Klartext auf dem Server: alle geheimen Texte fehlen im Server-Verlauf", async () => {
+const gc = () => ({ id: "gc1", type: 0, guild_id: "9" });
+const tryRest = (c, method, req) => c.env.REST[method](req).then(() => null, e => e);
+
+await t("17 Riegel stehen (MessageActions.sendMessage/sendStickers, HTTP post/patch) und lösen sich beim Stopp", async () => {
+    assert.deepEqual({ ...A.mod.guards }, { sendMessage: true, sendStickers: true, "rest.post": true, "rest.patch": true });
+    const orig = A.env.MA.sendMessage;
+    A.mod.stopSecret();
+    assert.notEqual(A.env.MA.sendMessage, orig, "Original zurück");
+    assert.equal(Object.keys(A.mod.guards).length, 0);
+    A.mod.startSecret();
+    assert.equal(A.mod.guards.sendMessage, true);
+    A.mod.startSecret(); // zweimal starten hüllt nicht doppelt ein
+    assert.equal(A.env.MA.sendMessage[Symbol.for("vc-sc-secret-wrap")], orig[Symbol.for("vc-sc-secret-wrap")]);
+});
+
+await t("18 Start: Senden, Upload und MessageActions vor Ende des Ladens gehen verschlüsselt raus (nicht offen)", async () => {
+    const B3 = await client("B3", IDS.B, { ds: B.env.ds });
+    B3.env.channels.dm1 = dm("200", "100");
+    B3.env.online = false;
+    B3.env.dsDelay = 40; // Discords Speicher antwortet verzögert
+    B3.mod.startSecret();
+    assert.equal(B3.mod.loadState(), "pending");
+    assert.equal(B3.mod.mayPrepareUpload("dm1"), false, "kein Vorab-Hochladen, solange unklar");
+    const msg = { content: "gleich nach dem Start" };
+    const pSend = B3.mod.onSecretSend("dm1", msg, {}, {});
+    const f = new File([new Uint8Array(64)], "beweis.png", { type: "image/png" });
+    assert.equal(B3.mod.handleSecretUpload([f], [f, B3.env.channels.dm1, 0]), true, "Upload wird übernommen, bis der Zustand klar ist");
+    const n = SERVER.msgs.dm1.length;
+    const pMa = B3.env.MA.sendMessage("dm1", { content: "über MessageActions beim Start" }, true, {});
+    assert.equal((await pSend)?.cancel, undefined);
+    assert.ok(msg.content.startsWith("🔒sc1."), "verschlüsselt: " + msg.content.slice(0, 30));
+    await pMa; await sleep(60);
+    assert.equal(SERVER.msgs.dm1.length, n + 1);
+    assert.ok(SERVER.msgs.dm1.at(-1).content.startsWith("🔒sc1."));
+    assert.equal(B3.env.uploaded.length, 1); assert.match(B3.env.uploaded[0].name, /\.sc1$/);
+    await sleep(40);
+    assert.equal(A.env.store.get("dm1", SERVER.msgs.dm1.at(-1).id).content, "über MessageActions beim Start", "A liest");
+});
+
+await t("19 DataStore kaputt: in DMs wird nichts gesendet (Hinweis mit Erneut versuchen), Server-Kanäle offen; nach Reparatur verschlüsselt", async () => {
+    const B4 = await client("B4", IDS.B, { ds: B.env.ds });
+    B4.env.channels.dm1 = dm("200", "100"); B4.env.channels.gc1 = gc();
+    B4.env.online = false;
+    B4.env.dsFail = true;
+    B4.mod.startSecret();
+    await sleep(20);
+    assert.equal(B4.mod.loadState(), "failed");
+    const n = SERVER.msgs.dm1.length;
+    assert.equal((await B4.mod.onSecretSend("dm1", { content: "darf nicht raus" }, {}, {}))?.cancel, true);
+    assert.match(lastNote(B4).title, /Zustand unbekannt/); assert.equal(lastNote(B4).opts.action?.label, "Erneut versuchen");
+    await B4.env.MA.sendMessage("dm1", { content: "auch nicht über MessageActions" }, true, {});
+    const e = await tryRest(B4, "post", { url: "/channels/dm1/messages", body: { content: "auch nicht direkt" } });
+    assert.ok(e?.secretChatBlocked, "HTTP-Weg gesperrt");
+    const f = new File([new Uint8Array(10)], "a.png", { type: "image/png" });
+    assert.equal(B4.mod.handleSecretUpload([f], [f, B4.env.channels.dm1, 0]), true);
+    assert.equal(B4.mod.mayPrepareUpload("dm1"), false);
+    await sleep(30);
+    assert.equal(B4.env.uploaded.length, 0, "kein Upload");
+    assert.equal(SERVER.msgs.dm1.length, n, "nichts auf dem Server");
+    assert.equal((await B4.mod.onSecretEdit("dm1", "997", { content: "auch nicht bearbeitet" }))?.cancel, true);
+    const s = { content: "Server-Kanal offen" };
+    assert.equal(await B4.mod.onSecretSend("gc1", s, {}, {}), undefined); assert.equal(s.content, "Server-Kanal offen");
+    assert.equal(B4.mod.mayPrepareUpload("gc1"), true);
+    // Speicher wieder da → „Erneut versuchen“
+    B4.env.dsFail = false;
+    B4.env.notes.find(x => x.opts.action?.label === "Erneut versuchen").opts.action.run();
+    await sleep(20);
+    assert.equal(B4.mod.loadState(), "ok");
+    const m = { content: "nach Reparatur" };
+    await B4.mod.onSecretSend("dm1", m, {}, {});
+    assert.ok(m.content.startsWith("🔒sc1."));
+    assert.ok(B.env.ds.get("StickerCorner_secretModes")?.dm1, "gespeicherter Modus nicht überschrieben");
+    assert.ok(B.env.ds.get("StickerCorner_secretPeers")?.[IDS.A]?.length, "gespeicherte Schlüssel nicht überschrieben");
+});
+
+await t("20 Sticker-Corner-Wege: sealText/sealFile/secretMode/mayPrepareUpload – im Geheimchat verschlüsselt, B liest", async () => {
+    A.env.channels.gc1 = gc();
+    assert.equal(await A.mod.secretMode("dm1"), "secret");
+    assert.equal(await A.mod.secretMode("gc1"), "plain");
+    assert.equal(A.mod.mayPrepareUpload("dm1"), false, "Vorab-Hochladen beim Überfahren aus");
+    assert.equal(A.mod.mayPrepareUpload("gc1"), true);
+    const gif = "https://media.tenor.com/abc/katze.gif";
+    const c = await A.mod.sealText("dm1", gif);
+    assert.ok(c.startsWith("🔒sc1."));
+    assert.equal(await A.mod.sealText("gc1", gif), gif);
+    const r = postMsg(IDS.A, "dm1", { content: c });
+    await sleep(50);
+    assert.equal(B.env.store.get("dm1", r.id).content, gif);
+    const pic = new File([new Uint8Array(300).fill(7)], "lachen.webp", { type: "image/webp" });
+    const sf = await A.mod.sealFile("dm1", pic);
+    assert.match(sf.name, /^secret-[0-9a-f]{6}\.sc1$/);
+    assert.equal(await A.mod.sealFile("gc1", pic), pic, "Server-Kanal unverändert");
+    SERVER.files["https://cdn/st.sc1"] = new Uint8Array(await sf.arrayBuffer());
+    B.mod.loadFile({ id: "att3", filename: sf.name, url: "https://cdn/st.sc1" }, "dm1", IDS.A); await sleep(60);
+    assert.equal(B.mod.fileState("att3").name, "lachen.webp");
+});
+
+await t("21 Discords GIF-Auswahl/andere Plugins (MessageActions.sendMessage mit Klartext) → verschlüsselt, B liest", async () => {
+    const gif = "https://media.tenor.com/xyz/tanzen.gif";
+    await A.env.MA.sendMessage("dm1", { content: gif }, true, {});
+    await sleep(60);
+    const last = SERVER.msgs.dm1.at(-1);
+    assert.ok(last.content.startsWith("🔒sc1."), "Chiffrat auf dem Server");
+    assert.equal(B.env.store.get("dm1", last.id).content, gif);
+});
+
+await t("22 Offene Anhänge und Sticker über MessageActions → gesperrt (alter Sticker-Weg, Sprachnachricht, Discord-Sticker); .sc1 geht", async () => {
+    const n = SERVER.msgs.dm1.length;
+    await A.env.MA.sendMessage("dm1", { content: "" }, true, { attachmentsToUpload: [{ filename: "katze.png" }] });
+    assert.match(lastNote(A).text, /Anhang war nicht verschlüsselt/);
+    await A.env.MA.sendMessage("dm1", { content: "" }, true, { attachmentsToUpload: [{ filename: "voice-message.ogg" }] });
+    await A.env.MA.sendMessage("dm1", { content: "" }, true, { stickerIds: ["123"] });
+    assert.match(lastNote(A).text, /Discord-Sticker/);
+    await A.env.MA.sendStickers("dm1", ["123"]);
+    assert.equal((await A.mod.onSecretSend("dm1", { content: "" }, { stickerIds: ["123"] }, {}))?.cancel, true, "Eingabefeld mit Discord-Sticker");
+    await sleep(20);
+    assert.equal(SERVER.msgs.dm1.length, n, "nichts gesendet");
+    await A.env.MA.sendMessage("dm1", { content: "" }, true, { attachmentsToUpload: [{ filename: "secret-abcdef.sc1" }] });
+    await sleep(20);
+    assert.equal(SERVER.msgs.dm1.length, n + 1, "verschlüsselter Anhang geht");
+});
+
+await t("23 Letztes Netz (HTTP-Weg): Offenes wird abgewiesen, Verschlüsseltes und Server-Kanäle gehen", async () => {
+    const n = SERVER.msgs.dm1.length;
+    const bad = [
+        { url: "/channels/dm1/messages", body: { content: "offen am Plugin vorbei" } },
+        { url: "/channels/dm1/messages", body: { content: "", sticker_ids: ["1"] } },
+        { url: "/channels/dm1/messages", body: { content: "", flags: 8192, attachments: [{ id: "0", filename: "voice-message.ogg", uploaded_filename: "u/voice-message.ogg" }] } },
+        { url: "/channels/dm1/messages", body: { content: "", message_reference: { type: 1, message_id: "5", channel_id: "x" } } },
+        { url: "/channels/dm1/messages", body: { content: "", poll: { question: { text: "?" } } } },
+        { url: "/channels/dm1/attachments", body: { files: [{ id: "0", filename: "plan.pdf", file_size: 9 }] } },
+    ];
+    for (const req of bad) assert.ok((await tryRest(A, "post", req))?.secretChatBlocked, JSON.stringify(req.body));
+    assert.ok((await tryRest(A, "patch", { url: "/channels/dm1/messages/" + m1.id, body: { content: "offen bearbeitet" } }))?.secretChatBlocked);
+    assert.equal(SERVER.msgs.dm1.length, n, "nichts gesendet");
+    assert.equal(A.env.attUploads.length, 0, "nichts hochgeladen");
+    assert.equal(await tryRest(A, "post", { url: "/channels/dm1/attachments", body: { files: [{ id: "0", filename: "secret-aaaaaa.sc1", file_size: 9 }] } }), null);
+    assert.equal(A.env.attUploads.length, 1);
+    const c = await A.mod.sealText("dm1", "Antwort über den HTTP-Weg");
+    assert.equal(await tryRest(A, "post", { url: "/channels/dm1/messages", body: { content: c, message_reference: { message_id: m1.id } } }), null, "Antwort mit Chiffrat");
+    assert.equal(await tryRest(A, "post", { url: "/channels/gc1/messages", body: { content: "offen im Server" } }), null);
+    assert.equal(SERVER.msgs.dm1.length, n + 1);
+});
+
+await t("24 Schlüsselraub: Gruppenmitglied bearbeitet alte Nachricht mit A's Schlüssel → B behält A, liest A und schreibt an A", async () => {
+    const annA = SERVER.msgs.g1.find(m => m.author.id === IDS.A && m.content.includes("sck1 "));
+    assert.ok(snowTs(cOld.id) < snowTs(SERVER.msgs.dm1.find(m => m.content.includes("sck1 ")).id), "Cems Nachricht ist älter als A's erste Ankündigung");
+    const aBefore = B.mod.devicesOf(IDS.A).map(d => d.id).sort();
+    editMsg("g1", cOld.id, annA.content);
+    await sleep(60);
+    assert.deepEqual(B.mod.devicesOf(IDS.A).map(d => d.id).sort(), aBefore, "A's Geräte unverändert");
+    const r1 = await send(A, "dm1", "nach dem Raubversuch");
+    await sleep(60);
+    assert.equal(B.env.store.get("dm1", r1.id).content, "nach dem Raubversuch", "B liest A in der DM");
+    const r2 = await send(B, "dm1", "Ben an Anna");
+    assert.ok(r2, "B kann an A senden");
+    await sleep(60);
+    assert.equal(A.env.store.get("dm1", r2.id).content, "Ben an Anna");
+    // frischer Client lädt den Gruppenverlauf: die bearbeitete Nachricht zählt nicht als Schlüssel von Cem
+    const B5 = await client("B5", IDS.B);
+    B5.env.online = false;
+    B5.env.channels.g1 = group("200");
+    B5.mod.startSecret();
+    await sleep(20);
+    B5.env.fd.dispatch({ type: "LOAD_MESSAGES_SUCCESS", channelId: "g1", messages: structuredClone(SERVER.msgs.g1).reverse() });
+    await sleep(150);
+    const idA = A.mod.myDevice().id;
+    assert.ok(B.mod.devicesOf(IDS.A).some(d => d.id === idA));
+    assert.ok(B5.mod.devicesOf(IDS.A).some(d => d.id === idA), "B5: Schlüssel bei A");
+    assert.ok(!B5.mod.devicesOf(IDS.C).some(d => d.id === idA), "B5: nicht bei Cem");
+});
+
+await t("25 Kopie vor dem Original: Cem stellt A's Schlüssel zuerst in einen Chat mit B – A's eigene spätere Ankündigung zählt trotzdem", async () => {
+    const B5 = SERVER.envs.find(e => e.name === "B5");
+    const annA = SERVER.msgs.dm1.find(m => m.author.id === IDS.A && m.content.includes("sck1 "));
+    const pubA = A.mod.myDevice().pub;
+    const fresh = (await import(pathToFileURL(join(here, "out", "clientB5.mjs")).href));
+    fresh._test.reset();
+    B5.ds.clear(); // ganz frisch: nichts Gelerntes im Speicher
+    B5.channels.x1 = { id: "x1", type: 1, recipients: ["300"] };
+    B5.fd.dispatch({ type: "MESSAGE_CREATE", channelId: "x1", message: { id: snow(), channel_id: "x1", author: { id: IDS.C }, content: annA.content, type: 0, edited_timestamp: null } });
+    await sleep(40);
+    B5.fd.dispatch({ type: "MESSAGE_CREATE", channelId: "dm1", message: { id: snow(), channel_id: "dm1", author: { id: IDS.A }, content: annA.content, type: 0, edited_timestamp: null } });
+    await sleep(40);
+    assert.ok(fresh.devicesOf(IDS.A).some(d => d.pub === pubA), "A bekommt seinen Schlüssel");
+});
+
+await t("26 Schlüssel vergessen: forgetUser löscht, die Suche lernt sie aus unbearbeiteten Nachrichten neu", async () => {
+    const before = B.mod.devicesOf(IDS.C).length;
+    assert.ok(before >= 1);
+    B.mod.forgetUser(IDS.C);
+    assert.equal(B.mod.devicesOf(IDS.C).length, 0);
+    await B.mod.searchKeys("g1");
+    const Cm = await import(pathToFileURL(join(here, "out", "clientC.mjs")).href);
+    assert.deepEqual(B.mod.devicesOf(IDS.C).map(d => d.pub), [Cm.myDevice().pub], "nur Cems eigener Schlüssel, nicht der aus der bearbeiteten Nachricht");
+    assert.ok(!B.mod.devicesOf(IDS.C).some(d => d.pub === A.mod.myDevice().pub));
+});
+
+await t("27 Nie Klartext auf dem Server: alle geheimen Texte fehlen im Server-Verlauf", async () => {
     const all = Object.values(SERVER.msgs).flat().map(m => m.content).join("\n");
-    for (const s of ["Treffen", "Hafen", "bis dann", "an beide", "vom Mac", "Plan", "an alle", "nur Vorschau"]) assert.ok(!all.includes(s), s);
+    for (const s of ["Treffen", "Hafen", "bis dann", "an beide", "vom Mac", "Plan", "an alle", "nur Vorschau", "Fälschung", "gleich nach dem Start", "beim Start", "darf nicht raus", "auch nicht", "nach Reparatur", "tenor", "katze", "offen am Plugin vorbei", "offen bearbeitet", "Raubversuch", "Ben an Anna", "HTTP-Weg"]) assert.ok(!all.includes(s), s);
+    assert.ok(!Object.values(SERVER.msgs).flat().some(m => m.sticker_ids?.length), "kein Discord-Sticker");
+    assert.ok(!Object.values(SERVER.msgs).flat().some(m => (m.attachments ?? []).some(a => !a.filename.endsWith(".sc1")) && m.channel_id !== "gc1"), "nur .sc1-Anhänge");
     assert.ok(all.includes("jetzt offen"), "bewusst offen gesendet");
+    assert.ok(all.includes("offen im Server"), "Server-Kanal offen");
 });
 
 console.log(results.join("\n"));
