@@ -92,27 +92,73 @@ await t("Segmenter: eine Äußerung → ein Endstück mit Vor- und Nachlauf, nac
   const seg = mk(); const js = run(seg, [[1000, A, true], [4000, A, false]], 8000);
   const f = finals(js);
   assert.equal(f.length, 1);
-  assert.deepEqual([f[0].userId, f[0].source, f[0].fromMs, f[0].toMs], [A, "remote", 650, 4450]);
+  assert.deepEqual([f[0].userId, f[0].source, f[0].fromMs, f[0].toMs], [A, "remote", 650, 4400]); // Nachlauf bis „jetzt − 350 ms“
   assert.ok(f[0].at > 4700 && f[0].at <= 4800, "kommt nach " + f[0].at);
 });
 await t("Segmenter: kurze Pause (< 700 ms) gehört zur selben Äußerung", () => {
   const seg = mk(); const f = finals(run(seg, [[0, A, true], [1000, A, false], [1500, A, true], [2500, A, false]], 5000));
-  assert.equal(f.length, 1); assert.equal(f[0].toMs, 2950);
+  assert.equal(f.length, 1); assert.equal(f[0].toMs, 2900);
 });
 await t("Segmenter: ohne Zustimmung wird nichts erkannt", () => {
   const seg = mk(); const js = run(seg, [[0, X, true], [3000, X, false]], 5000);
   assert.equal(js.length, 0);
   assert.equal(seg.dropped[0].reason, "consent");
 });
-await t("Segmenter: spricht jemand ohne Zustimmung ≥ 300 ms hinein, fällt das ganze Stück weg (auch Zwischenstände)", () => {
+await t("Segmenter: spricht jemand ohne Zustimmung hinein, fällt das ganze Stück weg (auch Zwischenstände)", () => {
   const seg = mk(); const js = run(seg, [[0, A, true], [5000, A, false], [2000, X, true], [2600, X, false]], 8000);
   assert.equal(finals(js).length, 0);
   assert.ok(!js.some(j => j.kind === "interim" && j.at >= 2300 && j.at < 5000), "kein Zwischenstand mit fremder Stimme");
   assert.ok(seg.dropped.some(d => d.userId === A && d.reason === "foreign"));
 });
-await t("Segmenter: kurzes Geräusch ohne Zustimmung (< 300 ms) lässt das Stück stehen", () => {
+await t("Segmenter: auch ein kurzer Einwurf ohne Zustimmung (200 ms) lässt das ganze Stück wegfallen", () => {
   const seg = mk(); const f = finals(run(seg, [[0, A, true], [4000, A, false], [2000, X, true], [2200, X, false]], 6000));
-  assert.equal(f.length, 1); assert.equal(f[0].userId, A);
+  assert.equal(f.length, 0);
+  assert.ok(seg.dropped.some(d => d.userId === A && d.reason === "foreign"));
+});
+await t("Segmenter: sprach kurz davor jemand ohne Zustimmung, wird der Vorlauf gekappt (sein Ton geht nicht mit)", () => {
+  // X bis 1000, A ab 1100: Xs Ton reicht geschätzt bis 1000 + 450 → das Fenster von A beginnt frühestens dort
+  const seg = mk(); const f = finals(run(seg, [[0, X, true], [1000, X, false], [1100, A, true], [4000, A, false]], 7000));
+  assert.equal(f.length, 1);
+  assert.equal(f[0].fromMs, 1450); assert.equal(f[0].toMs, 4400);
+});
+await t("Segmenter: fängt kurz danach jemand ohne Zustimmung an, wird der Nachlauf gekappt", () => {
+  // A bis 3000, X ab 3200: Xs Ton beginnt geschätzt bei 3200 − 350 → das Fenster von A endet spätestens dort
+  const seg = mk(); const f = finals(run(seg, [[0, A, true], [3000, A, false], [3200, X, true], [5000, X, false]], 7000));
+  assert.equal(f.length, 1);
+  assert.equal(f[0].fromMs, -350); assert.equal(f[0].toMs, 2850);
+});
+await t("Segmenter: bleibt nach dem Kappen zu wenig übrig, fällt das Stück weg", () => {
+  // A spricht nur 600 ms, X direkt davor und danach → fast alles von A läge in Xs Vor-/Nachlauf
+  const seg = mk(); const f = finals(run(seg, [[0, X, true], [1000, X, false], [1050, A, true], [1650, A, false], [1700, X, true], [3000, X, false]], 6000));
+  assert.equal(f.length, 0);
+});
+await t("Segmenter: 300 Zufallsläufe – kein Fenster an Whisper berührt je den Ton von jemandem ohne Zustimmung", () => {
+  let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  let jobsChecked = 0;
+  for (let k = 0; k < 300; k++) {
+    const seg = mk(); const ev = []; const xSpans = [];
+    for (const id of [A, B, X, ME]) {
+      let tt = 50 * Math.floor(rnd() * 40);
+      while (tt < 30000) {
+        const len = 50 * (4 + Math.floor(rnd() * 80));
+        ev.push([tt, id, true], [tt + len, id, false]);
+        if (id === X) xSpans.push([tt - 350, tt + len + 450]);
+        tt += len + 50 * (2 + Math.floor(rnd() * (id === X ? 200 : 60))); // X redet seltener, sonst bleibt kaum ein Stück übrig
+      }
+    }
+    for (const j of run(seg, ev, 36000).concat(seg.flush(36000))) {
+      if (j.source !== "remote") continue;
+      jobsChecked++;
+      for (const [lo, hi] of xSpans) assert.ok(j.toMs <= lo || j.fromMs >= hi, "Lauf " + k + ": Fenster " + j.fromMs + "–" + j.toMs + " berührt X " + lo + "–" + hi);
+    }
+  }
+  assert.ok(jobsChecked > 300, "zu wenige Fenster geprüft: " + jobsChecked);
+});
+await t("Segmenter: speakingIds nennt nur, wer gerade spricht", () => {
+  const seg = mk(); seg.speaking(A, true, 0); seg.speaking(B, true, 0); seg.speaking(B, false, 500);
+  assert.deepEqual(seg.speakingIds(), [A]);
+  seg.speaking(A, false, 900);
+  assert.deepEqual(seg.speakingIds(), []);
 });
 await t("Segmenter: zwei mit Zustimmung gleichzeitig → nur wer mehr sprach bekommt das Stück (kein doppelter Text)", () => {
   const seg = mk(); const f = finals(run(seg, [[0, A, true], [4000, A, false], [1000, B, true], [2000, B, false]], 7000));
@@ -134,15 +180,15 @@ await t("Segmenter: eigene Stimme (eigenes Mikrofon) bleibt, auch wenn jemand oh
 await t("Segmenter: Dauerreden wird nach 14 s geschnitten, Fortsetzung ohne Vorlauf und lückenlos", () => {
   const seg = mk(); const f = finals(run(seg, [[0, A, true], [20000, A, false]], 23000));
   assert.equal(f.length, 2);
-  assert.equal(f[0].fromMs, -350); assert.equal(f[0].toMs, 14000 - 150);
-  assert.equal(f[1].fromMs, f[0].toMs); assert.equal(f[1].toMs, 20450);
+  assert.equal(f[0].fromMs, -350); assert.equal(f[0].toMs, 14000 - 350);
+  assert.equal(f[1].fromMs, f[0].toMs); assert.equal(f[1].toMs, 20400);
   assert.notEqual(f[0].uttId, f[1].uttId);
 });
 await t("Segmenter: Zwischenstand etwa alle 2,5 s, solange jemand spricht", () => {
   const seg = mk(); const js = run(seg, [[0, A, true], [9000, A, false]], 11000);
   const im = js.filter(j => j.kind === "interim").map(j => j.at);
   assert.deepEqual(im, [2500, 5000, 7500]);
-  assert.ok(js.filter(j => j.kind === "interim").every(j => j.toMs === j.at - 150));
+  assert.ok(js.filter(j => j.kind === "interim").every(j => j.toMs === j.at - 350));
 });
 await t("Segmenter: Räuspern (< 450 ms) wird verworfen", () => {
   const seg = mk(); const f = finals(run(seg, [[0, A, true], [200, A, false]], 2000));
@@ -158,7 +204,8 @@ await t("Segmenter: Zustimmung zurückgenommen → laufende Äußerung weg", () 
 await t("Segmenter: flush schließt Laufendes beim Beenden ab", () => {
   const seg = mk(); seg.speaking(A, true, 0);
   const f = seg.flush(3000);
-  assert.equal(f.length, 1); assert.equal(f[0].kind, "final"); assert.equal(f[0].toMs, 3450);
+  // kein Ton nach dem Beenden (der Puffer läuft weiter, die Anzeige nicht mehr) – auch nicht 350 ms davor
+  assert.equal(f.length, 1); assert.equal(f[0].kind, "final"); assert.equal(f[0].toMs, 2650);
 });
 
 await t("summarize: Redeanteile, Themen, Kernsätze in zeitlicher Reihenfolge", () => {

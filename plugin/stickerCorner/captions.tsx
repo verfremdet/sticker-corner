@@ -119,6 +119,7 @@ const TXT = {
     deleted: () => de() ? "Der Hinweis im Chat wurde gelöscht. Ohne sichtbaren Hinweis laufen keine Untertitel – beendet." : "The notice in the chat was deleted. Without a visible notice there are no subtitles – stopped.",
     withdrawn: (who: string) => de() ? who + " hat " + YES + " zurückgenommen – wird nicht mehr mitgeschrieben und ist aus dem Protokoll entfernt." : who + " took back " + YES + " – no longer transcribed and removed from the transcript.",
     stopped: () => de() ? "Untertitel beendet" : "Subtitles stopped",
+    finishing: () => de() ? "Die letzten Sätze der vorigen Runde werden noch erkannt (höchstens 15 s), dann geht es los." : "The last sentences of the previous round are still being recognized (at most 15 s), then it starts.",
     // Protokoll
     ready: () => de() ? "Call-Protokoll bereit" : "Call transcript ready",
     readyText: (n: number, min: number, who: number) => de()
@@ -279,6 +280,9 @@ interface Session {
 let session: Session | null = null;
 /** beim Beenden: letzte Stücke werden noch erkannt, die Sitzung ist aber schon zu */
 let draining: Session | null = null;
+/** läuft gerade ein Beenden (bis zu 15 s Nachlauf)? Ein neuer Start wartet darauf, sonst beendet das alte Beenden
+ *  danach Whisper und Ton-Helfer der neuen Sitzung */
+let stopping: Promise<void> | null = null;
 let busy = false;
 let gen = 0;
 let last: { lines: Line[]; started: number; channelName: string; } | null = null;
@@ -352,12 +356,14 @@ function readSpeaking() {
     const s = session;
     if (!s) return;
     const now = Date.now();
-    const ids = [s.selfId, ...others(s)];
-    for (const id of ids) {
+    const inCall = new Set([s.selfId, ...others(s)]);
+    for (const id of inCall) {
         let on = false;
         try { on = !!SpeakingStore.isSpeaking?.(id); } catch { }
         s.seg.speaking(id, on, now);
     }
+    // Wer den Call verlassen hat (auch mitten im Satz), spricht nicht mehr – sonst gälte er für immer als „an“
+    for (const id of s.seg.speakingIds()) if (!inCall.has(id)) s.seg.speaking(id, false, now);
 }
 
 function tick() {
@@ -573,6 +579,12 @@ export async function startCaptions(approved = false) {
     let mic: Capture | null = null, loop: Capture | null = null, remote: Session["remote"] = null;
     let ok = false;
     try {
+        // Vorige Sitzung wird noch zu Ende erkannt: abwarten, bis sie Whisper und Ton freigegeben hat
+        if (stopping) {
+            note(TXT.starting(), TXT.finishing(), "work");
+            await stopping;
+            if (my !== gen || SelectedChannelStore.getVoiceChannelId() !== channelId) return;
+        }
         if (!settings.store.captionsIntro && !await askIntro()) return;
         let st = await Native.captionsState();
         const model = pickModel(st);
@@ -620,7 +632,6 @@ export async function startCaptions(approved = false) {
         if (my !== gen || SelectedChannelStore.getVoiceChannelId() !== channelId) { void markEnded(s); return; }
 
         session = s;
-        last = null;
         ok = true;
         s.timers.push(setInterval(tick, 200));
         s.timers.push(setInterval(() => void pollConsent(), 15_000));
@@ -647,9 +658,22 @@ export async function startCaptions(approved = false) {
 
 // ---------- Ende ----------
 
-export async function stopCaptions(why: "user" | "left" | "objected" | "deleted" | "setting" | "plugin" = "user", who?: string) {
+type StopWhy = "user" | "left" | "objected" | "deleted" | "setting" | "plugin";
+
+export function stopCaptions(why: StopWhy = "user", who?: string): Promise<void> {
     const s = session;
-    if (!s) { gen++; emit(); return; }
+    if (!s) {
+        gen++; // bricht einen laufenden Start ab
+        if (why === "plugin") draining = null; // Plugin aus: Nachlauf nicht mehr abwarten
+        emit();
+        return stopping ?? Promise.resolve();
+    }
+    const p: Promise<void> = finish(s, why, who).finally(() => { if (stopping === p) stopping = null; emit(); });
+    stopping = p;
+    return p;
+}
+
+async function finish(s: Session, why: StopWhy, who?: string) {
     session = null;
     draining = null;
     gen++;

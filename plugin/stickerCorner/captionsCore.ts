@@ -185,13 +185,13 @@ export interface SegConfig {
     interimEveryMs: number;
     /** kürzer: kein Wort (Räuspern, Klick) */
     minMs: number;
-    /** spricht jemand ohne Zustimmung so lange mit, wird das Stück nicht mitgeschrieben (sein Ton steckt mit drin) */
+    /** spricht jemand ohne Zustimmung länger als das in die Äußerung hinein, fällt das ganze Stück weg (0 = jede Überlappung) */
     foreignMs: number;
     /** Verzögerung des Ton-Puffers gegenüber der Uhr */
     latencyMs: number;
 }
 
-export const DEFAULT_SEG: SegConfig = { gapMs: 700, maxMs: 14000, preMs: 350, postMs: 450, interimEveryMs: 2500, minMs: 450, foreignMs: 300, latencyMs: 150 };
+export const DEFAULT_SEG: SegConfig = { gapMs: 700, maxMs: 14000, preMs: 350, postMs: 450, interimEveryMs: 2500, minMs: 450, foreignMs: 0, latencyMs: 150 };
 
 export type Source = "self" | "remote";
 export interface Job { kind: "interim" | "final"; source: Source; userId: string; uttId: number; fromMs: number; toMs: number; }
@@ -203,8 +203,10 @@ interface Utt { id: number; userId: string; start: number; spokenMs: number; onS
  * Discords „spricht“ (SpeakingStore) je Person → Äußerungen.
  * Der Ton der anderen kommt gemischt (ein Strom); eigene Stimme kommt getrennt vom Mikrofon.
  * Regeln: Wer nicht zugestimmt hat, wird nie mitgeschrieben – und spricht er in ein fremdes Stück hinein, fällt auch
- * dieses weg (sein Ton wäre drin). Reden zwei gleichzeitig, bekommt das Stück, wer mehr gesprochen hat (der Text des
- * anderen steckt darin, ein zweites Mal käme er doppelt).
+ * dieses weg (sein Ton wäre drin). Geprüft wird immer genau das Tonfenster, das an Whisper geht (mit Vor- und Nachlauf);
+ * der Ton einer Person ohne Zustimmung gilt als [an − preMs, aus + postMs], Vor-/Nachlauf wird davor gekappt.
+ * Reden zwei gleichzeitig, bekommt das Stück, wer mehr gesprochen hat (der Text des anderen steckt darin, ein zweites
+ * Mal käme er doppelt).
  */
 export class Segmenter {
     private open = new Map<string, Utt>();
@@ -248,22 +250,51 @@ export class Segmenter {
         return s;
     }
 
-    /** Darf der Ton dieses Stücks [a, b) für userId mitgeschrieben werden? */
-    private verdict(userId: string, a: number, b: number, now: number): Dropped["reason"] | null {
+    /**
+     * Welches Tonfenster darf für userId an Whisper? [a, b) = die Äußerung selbst, [from, to) = mit Vor-/Nachlauf.
+     * Ton einer Person ohne Zustimmung liegt (Discords Anzeige ist verzögert) geschätzt in [an − preMs, aus + postMs]:
+     *  - spricht sie in die Äußerung selbst hinein (Sprech-Zeit in [a, b) über foreignMs): ganzes Stück weg
+     *  - reicht nur ihr Vor-/Nachlauf ins Fenster: Fenster davor bzw. danach kappen, ihr Ton geht nie mit.
+     *    Bleibt danach zu wenig von der Äußerung übrig: weg.
+     * Ergebnis: das Fenster oder der Grund, warum nichts an Whisper geht.
+     */
+    private window(userId: string, a: number, b: number, from: number, to: number, now: number, horizon: number): { fromMs: number; toMs: number; } | Dropped["reason"] {
         if (!this.consent(userId)) return "consent";
-        if (this.src(userId) === "self") return null;
+        // eigene Stimme kommt vom eigenen Mikrofon – der Ton der anderen steckt darin nicht
+        if (this.src(userId) === "self") return { fromMs: from, toMs: to };
+        const c = this.cfg;
+        // Wer jetzt (noch unbemerkt) anfängt, dessen Ton kann bis preMs vor seiner Anzeige liegen → nie Ton nach horizon
+        to = Math.min(to, horizon);
         const mine = this.spokeIn(userId, a, b, now);
-        for (const other of this.spans.keys()) {
+        for (const [other, list] of this.spans) {
             if (other === userId || other === this.selfId) continue;
+            if (!this.consent(other)) {
+                if (this.spokeIn(other, a, b, now) > c.foreignMs) return "foreign";
+                for (const [on, off] of list) {
+                    const end = off ?? now;
+                    const lo = on - c.preMs, hi = end + c.postMs;
+                    if (hi <= from || lo >= to) continue;
+                    // Sprech-Zeit liegt ganz vor oder ganz nach der Äußerung (sonst oben schon weg)
+                    if (end <= a) from = Math.max(from, hi); else to = Math.min(to, lo);
+                }
+                continue;
+            }
             const theirs = this.spokeIn(other, a, b, now);
-            if (!theirs) continue;
-            if (!this.consent(other) && theirs >= this.cfg.foreignMs) return "foreign";
-            if (!this.consent(other) || theirs < mine * 0.6) continue;
+            if (!theirs || theirs < mine * 0.6) continue;
             // Der andere redet in diesem Stück viel mit: Wer insgesamt länger am Stück redet, bekommt den Text (bei Gleichstand fest nach ID)
             const full = this.fullSpans(other, a, b, now);
             if (full > mine || (full === mine && other < userId)) return "overlap";
         }
-        return null;
+        // gekappt: reicht der Rest noch? (mindestens minMs lang und 60 % des Gesprochenen)
+        if (to - from < c.minMs || this.spokeIn(userId, from, to, now) < Math.max(Math.min(mine, c.minMs), mine * 0.6)) return "foreign";
+        return { fromMs: from, toMs: to };
+    }
+
+    /** Wer laut Segmenter gerade spricht – wer den Call verlässt, muss hier abgeschaltet werden */
+    speakingIds(): string[] {
+        const out: string[] = [];
+        for (const [id, list] of this.spans) if (list.length && list[list.length - 1][1] == null) out.push(id);
+        return out;
     }
 
     /** Gesamtlänge aller Sprech-Zeiten von userId, die [a, b) berühren */
@@ -278,10 +309,15 @@ export class Segmenter {
 
     private spoken(u: Utt, now: number) { return u.spokenMs + (u.onSince != null ? now - u.onSince : 0); }
 
-    /** Regelmäßig aufrufen (z. B. alle 250 ms): fertige Äußerungen → final, laufende → Zwischenstand */
-    tick(now: number): Job[] {
+    /**
+     * Regelmäßig aufrufen (z. B. alle 250 ms): fertige Äußerungen → final, laufende → Zwischenstand.
+     * clock = echte Uhrzeit (nur flush rechnet mit einem späteren now, damit alles als beendet gilt).
+     */
+    tick(now: number, clock = now): Job[] {
         const jobs: Job[] = [];
         const c = this.cfg;
+        // Ton bis hierhin ist sicher zugeordnet: Discords Anzeige kommt bis preMs nach dem Ton, der Puffer latencyMs hinter der Uhr
+        const horizon = clock - Math.max(c.preMs, c.latencyMs);
         for (const u of [...this.open.values()]) {
             const speaking = u.onSince != null;
             const ended = !speaking && now - u.lastOff > c.gapMs;
@@ -289,19 +325,20 @@ export class Segmenter {
             if (ended || tooLong) {
                 const { id, start, cont } = u;
                 // Schnitt mitten im Sprechen: bis dahin, wo der Ton schon im Puffer ist; das nächste Stück schließt genau dort an
-                const end = ended ? u.lastOff : now - c.latencyMs;
+                const end = ended ? u.lastOff : horizon;
                 const spokenMs = this.spoken(u, now);
                 if (ended) this.open.delete(u.userId);
                 else { u.id = this.nextId++; u.start = end; u.cont = true; u.spokenMs = 0; if (u.onSince != null) u.onSince = now; u.lastInterim = now; }
-                const why = spokenMs < c.minMs ? "short" : this.verdict(u.userId, start, end, now);
-                if (why) { this.dropped.push({ userId: u.userId, uttId: id, reason: why }); continue; }
-                jobs.push({ kind: "final", source: this.src(u.userId), userId: u.userId, uttId: id, fromMs: cont ? start : start - c.preMs, toMs: ended ? end + c.postMs : end });
+                const w = spokenMs < c.minMs ? "short" : this.window(u.userId, start, end, cont ? start : start - c.preMs, ended ? end + c.postMs : end, now, horizon);
+                if (typeof w === "string") { this.dropped.push({ userId: u.userId, uttId: id, reason: w }); continue; }
+                jobs.push({ kind: "final", source: this.src(u.userId), userId: u.userId, uttId: id, ...w });
                 continue;
             }
             if (now - u.lastInterim >= c.interimEveryMs && now - u.start >= 1500 && this.spoken(u, now) >= c.minMs) {
                 u.lastInterim = now;
-                if (this.verdict(u.userId, u.start, now, now)) continue;
-                jobs.push({ kind: "interim", source: this.src(u.userId), userId: u.userId, uttId: u.id, fromMs: u.cont ? u.start : u.start - c.preMs, toMs: now - c.latencyMs });
+                const w = this.window(u.userId, u.start, horizon, u.cont ? u.start : u.start - c.preMs, horizon, now, horizon);
+                if (typeof w === "string") continue;
+                jobs.push({ kind: "interim", source: this.src(u.userId), userId: u.userId, uttId: u.id, ...w });
             }
         }
         // alte Sprech-Zeiten wegräumen (2 min reichen für jede Überlappung)
@@ -315,7 +352,7 @@ export class Segmenter {
     /** Alles Laufende abschließen (Call verlassen, Untertitel aus) */
     flush(now: number): Job[] {
         for (const id of [...this.spans.keys()]) this.speaking(id, false, now);
-        return this.tick(now + this.cfg.gapMs + 1);
+        return this.tick(now + this.cfg.gapMs + 1, now);
     }
 
     /** Person zieht Zustimmung zurück / geht: offene Äußerung verwerfen */

@@ -53,6 +53,18 @@ await new Promise(r => fake.listen(0, "127.0.0.1", r));
 const port = fake.address().port;
 const wavInfo = w => { const v = new DataView(w.buffer, w.byteOffset, w.byteLength); return { rate: v.getUint32(24, true), ch: v.getUint16(22, true), bits: v.getUint16(34, true), samples: v.getUint32(40, true) / 2 }; };
 
+await t("whisper-server und whisper-cli bekommen nur Schalter, die b5907 kennt (unbekannter Schalter = Server beendet sich sofort)", () => {
+  const F = JSON.parse(readFileSync(join(here, "whisper-b5907-flags.json"), "utf8"));
+  const flags = a => a.filter(v => /^-{1,2}[a-z]/i.test(v));
+  for (const rt of ["cpu", "cuda", "arm64"]) for (const lang of ["de", "en", "auto", "xx"]) {
+    const a = N.serverArgs(rt, "small", lang, 1234);
+    for (const x of flags(a)) assert.ok(F.server.includes(x), "whisper-server kennt " + x + " nicht");
+    assert.ok(!a.includes("-nc") && !a.includes("--no-context"));
+    assert.equal(a.includes("-ng"), rt !== "cuda");
+  }
+  for (const x of flags(N.cliArgs("small", "/tmp/a.wav", "de"))) assert.ok(F.cli.includes(x), "whisper-cli kennt " + x + " nicht");
+});
+
 await t("Erkennen ohne laufendes Whisper → noEngine, mit Ton", async () => {
   const pcm = Float32Array.from({ length: 16000 }, (_, i) => 0.1 * Math.sin(i / 3));
   assert.deepEqual(await N.captionsTranscribe(null, { pcm }), { error: "noEngine" });
@@ -147,6 +159,16 @@ await t("Start ohne Modell → noModel, unbekanntes Modell → noModel", async (
 });
 
 if (process.env.CAPTIONS_REAL_WHISPER === "1") {
+  await t("ECHT: whisper-server.exe lehnt keinen unserer Schalter ab (--help-Lauf mit unseren Argumenten)", async () => {
+    const { spawnSync } = await import("child_process");
+    const exe = await N._test.serverExe("cpu");
+    assert.ok(exe, "whisper-server.exe fehlt");
+    // Mit unseren Argumenten + --help: kennt der Server einen Schalter nicht, steht „unknown argument“ in der Ausgabe
+    const r = spawnSync(exe, [...N.serverArgs("cpu", "base", "de", 1), "--help"], { encoding: "utf8", timeout: 20000, windowsHide: true });
+    const out = (r.stdout ?? "") + (r.stderr ?? "");
+    assert.ok(!/unknown argument/i.test(out), out.split("\n").find(l => /unknown argument/i.test(l)));
+    assert.match(out, /--no-speech-thold/);
+  });
   await t("ECHT: whisper-server starten (base) und ein Stück erkennen", async () => {
     const r = await N.captionsEngineStart(null, { model: "base", language: "en", gpu: false });
     assert.equal(r.ok, true, JSON.stringify(r));

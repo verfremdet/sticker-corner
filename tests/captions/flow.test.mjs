@@ -68,7 +68,7 @@ async function env({ members = ["a", "b"], reactions = {}, post, secret, install
     captionsRemoteStop: async () => { st.native.push(["remoteStop"]); },
     captionsPing: async () => { },
     captionsSummarize: async () => ({ error: "noOllama" }),
-    captionsTranscribe: async r => { st.native.push(["tr", r]); return { text: r.pcm ? "Ich bin es selbst." : "Wir spielen gleich die nächste Runde." }; },
+    captionsTranscribe: async r => { st.native.push(["tr", r]); if (st.trDelay) await sleep(st.trDelay); return { text: r.pcm ? "Ich bin es selbst." : "Wir spielen gleich die nächste Runde." }; },
   };
   globalThis.VencordNative = { pluginHelpers: { StickerCorner: NATIVE } };
   const m = await import(pathToFileURL(join(here, "out/captions.mjs")).href + "?n=" + (++n));
@@ -229,6 +229,48 @@ await t("Call verlassen → Untertitel aus, Protokoll wird angeboten (nur Zustim
   assert.ok(ready && ready.opts.action, "kein Angebot");
   assert.match(ready.text, /1 Satz von 1 Person/);
   assert.equal(m._test.last.lines.length, 1);
+});
+
+await t("Jemand verlässt den Call mitten im Satz → gilt nicht mehr als sprechend, die anderen werden weiter mitgeschrieben", async () => {
+  for (const bAgreed of [false, true]) {
+    const { m, st } = await env({ reactions: { "✅": bAgreed ? ["me", "a", "b"] : ["me", "a"] } });
+    await m.startCaptions(); await sleep(50);
+    st.speaking.add("b"); await sleep(600);
+    __members.vc1 = ["me", "a"]; // b ist weg, Discords SpeakingStore führt ihn aber weiter als sprechend
+    await sleep(800);
+    await speak(st, "a", 1200); await sleep(1300);
+    await speak(st, "a", 1200); await sleep(1300);
+    const lines = m._test.session.lines;
+    const who = (bAgreed ? "mit" : "ohne") + " ✅ von b: " + JSON.stringify(lines.map(l => l.userId));
+    assert.equal(lines.filter(l => l.userId === "a").length, 2, who);
+    if (!bAgreed) assert.equal(lines.filter(l => l.userId === "b").length, 0, who);
+    assert.ok(!m._test.session.seg.speakingIds().includes("b"), "b gilt noch als sprechend");
+    await m.stopCaptions("user");
+  }
+});
+
+await t("Neustart während des Nachlaufs: wartet auf das alte Beenden, Whisper und Ton der neuen Runde bleiben an", async () => {
+  const { m, st } = await env({ reactions: { "✅": ["me", "a"] } });
+  await m.startCaptions(); await sleep(50);
+  st.trDelay = 1500; // das letzte Stück braucht 1,5 s → Nachlauf läuft noch, wenn neu gestartet wird
+  st.speaking.add("a"); await sleep(1200);
+  const stop = m.stopCaptions("user");
+  await sleep(100);
+  assert.equal(m.captionsActive(), false);
+  const start = m.startCaptions();
+  st.speaking.delete("a");
+  await Promise.all([stop, start]);
+  assert.ok(m.captionsActive(), "neue Runde läuft nicht");
+  const ev = st.native.map(x => x[0]);
+  const lastStop = Math.max(ev.lastIndexOf("engineStop"), ev.lastIndexOf("remoteStop"));
+  assert.ok(lastStop < ev.lastIndexOf("engine") && lastStop < ev.lastIndexOf("remote"), "altes Beenden kam nach dem neuen Start: " + ev.join(","));
+  assert.equal(m._test.last?.lines.length, 1, "Protokoll der alten Runde fehlt");
+  assert.equal(m._test.session.lines.length, 0, "Stück der alten Runde in der neuen");
+  await sleep(500);
+  assert.ok(m.captionsActive());
+  assert.equal(st.native.slice(ev.length).filter(x => /Stop$/.test(x[0])).length, 0, "neue Runde wurde gestoppt");
+  st.trDelay = 0;
+  await m.stopCaptions("user");
 });
 
 await t("Whisper fehlt → erst fragen (mit Größe), geladen wird erst nach Klick auf Herunterladen", async () => {

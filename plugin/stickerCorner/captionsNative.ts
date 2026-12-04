@@ -223,14 +223,30 @@ function freePort(): Promise<number> {
 const threads = (rt: RuntimeId) => rt === "cuda" ? 4 : Math.max(2, Math.min(8, cpus().length - 2));
 const langArg = (l: string) => /^(de|en|auto)$/.test(l) ? l : "auto";
 
+/**
+ * Argumente für whisper-server (b5907). Nur Schalter, die examples/server/server.cpp dieser Version kennt – ein
+ * unbekannter Schalter beendet den Server sofort („error: unknown argument“, exit 0). Kein -nc: den Schalter gibt es
+ * im Server nicht, no_context ist dort schon Standard (true). Geprüft in tests/captions/native.test.mjs.
+ */
+export function serverArgs(rt: RuntimeId, model: ModelId, lang: string, port: number): string[] {
+    const args = ["-m", modelPath(model), "--host", "127.0.0.1", "--port", String(port), "-t", String(threads(rt)),
+        "-l", langArg(lang), "-sns", "-nth", "0.6"];
+    if (rt !== "cuda") args.push("-ng");
+    return args;
+}
+
+/** Argumente für whisper-cli (Mac, je Stück) – nur Schalter aus examples/cli/cli.cpp */
+export function cliArgs(model: ModelId, wavFile: string, lang: string): string[] {
+    return ["-m", modelPath(model), "-f", wavFile, "-l", langArg(lang), "-nt", "-np", "-sns", "-nth", "0.6",
+        "-t", String(Math.max(2, Math.min(8, cpus().length - 2)))];
+}
+
 /** whisper-server starten und warten, bis das Modell geladen ist (/health = ok). null = ging nicht */
 async function startServer(rt: RuntimeId, model: ModelId, lang: string): Promise<Engine | null> {
     const exe = await serverExe(rt);
     if (!exe) return null;
     const port = await freePort();
-    const args = ["-m", modelPath(model), "--host", "127.0.0.1", "--port", String(port), "-t", String(threads(rt)),
-        "-l", langArg(lang), "-nc", "-sns", "-nth", "0.6"];
-    if (rt !== "cuda") args.push("-ng");
+    const args = serverArgs(rt, model, lang, port);
     let proc: ChildProcess;
     try {
         proc = spawn(exe, args, { cwd: join(exe, ".."), windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
@@ -324,8 +340,7 @@ async function runCli(e: Extract<Engine, { kind: "cli"; }>, wav: Uint8Array, lan
     try {
         const f = join(dir, "a.wav");
         await writeFile(f, wav);
-        const { stdout } = await execFile(e.bin, ["-m", modelPath(e.model), "-f", f, "-l", langArg(lang), "-nt", "-np", "-sns", "-nth", "0.6",
-            "-t", String(Math.max(2, Math.min(8, cpus().length - 2)))], { env: await env(), timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
+        const { stdout } = await execFile(e.bin, cliArgs(e.model, f, lang), { env: await env(), timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
         return stdout;
     } finally {
         rm(dir, { recursive: true, force: true }).catch(() => { });
@@ -510,5 +525,5 @@ export const _test = {
     setRemote(ring: PcmRing) { remote = { proc: { exitCode: 0, kill() { }, stdin: null } as any, ring, dec: new Decimator(), ready: true }; },
     setEngine(e: Engine | null) { engine = e; },
     setOllama(url: string) { OLLAMA = url; },
-    download, modelPath, runtimeDir, baseDir, stat,
+    download, modelPath, runtimeDir, baseDir, stat, serverExe,
 };

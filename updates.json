@@ -1,6 +1,22 @@
 {
-    "version": "1.21.0",
+    "version": "1.21.1",
     "news": [
+        {
+            "version": "1.21.1",
+            "date": "2026-12-04",
+            "items": {
+                "en": [
+                    "📝 Live subtitles: Whisper now starts reliably on Windows (CPU and NVIDIA)",
+                    "Consent is stricter: even a short interjection from someone without ✅ drops that part, and their voice is never sent to Whisper, not even right before or after someone else speaks",
+                    "If someone leaves the call mid-sentence, the others keep being transcribed. Starting again right after stopping waits for the last sentences of the previous round"
+                ],
+                "de": [
+                    "📝 Live-Untertitel: Whisper startet unter Windows jetzt zuverlässig (Prozessor und NVIDIA)",
+                    "Zustimmung strenger: Auch ein kurzer Einwurf von jemandem ohne ✅ lässt die Stelle wegfallen, und seine Stimme geht nie an Whisper, auch nicht kurz vor oder nach jemand anderem",
+                    "Verlässt jemand mitten im Satz den Call, werden die anderen weiter mitgeschrieben. Ein Neustart direkt nach dem Beenden wartet auf die letzten Sätze der vorigen Runde"
+                ]
+            }
+        },
         {
             "version": "1.21.0",
             "date": "2026-12-04",
