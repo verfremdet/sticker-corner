@@ -10,6 +10,10 @@ function clipSettingChanged(key: string, value?: any) { try { clipHook(key, valu
 let vfxHook: (on: boolean) => void = () => { };
 export function onVoiceFxSettingChanged(fn: typeof vfxHook) { vfxHook = fn; }
 
+// Wird von captions.tsx gesetzt (gleicher Grund): Knopf ausgeschaltet → laufende Untertitel beenden
+let capHook: (on: boolean) => void = () => { };
+export function onCaptionsSettingChanged(fn: typeof capHook) { capHook = fn; }
+
 const MODS = new Set(["ctrl", "control", "alt", "option", "altgr", "shift", "cmd", "command", "cmdorctrl", "commandorcontrol", "meta", "super"]);
 const KEY = /^([a-z0-9]|f([1-9]|1[0-9]|2[0-4])|space|tab|insert|delete|home|end|pageup|pagedown|up|down|left|right|plus|num[0-9]|numadd|numsub|nummult|numdiv|numdec|[,.\-=/;'`[\]\\])$/;
 
@@ -130,6 +134,54 @@ export const settings = definePluginSettings({
         type: OptionType.STRING,
         description: "Microphone before the voice changer (restored after a crash)",
         default: "",
+        hidden: true,
+    },
+    captions: {
+        type: OptionType.BOOLEAN,
+        description: "📝 Live subtitles button in the voice panel – local Whisper, only people who agree with ✅ are transcribed / Live-Untertitel-Knopf im Voice-Panel – Whisper lokal, mitgeschrieben wird nur, wer mit ✅ zustimmt",
+        default: true,
+        onChange: (v: boolean) => { try { capHook(!!v); } catch (e) { console.error("[StickerCorner] Untertitel-Einstellung:", e); } },
+    },
+    captionsModel: {
+        type: OptionType.SELECT,
+        description: "Live subtitles: speech model (downloaded once) / Live-Untertitel: Sprachmodell (einmal heruntergeladen)",
+        options: [
+            { label: "Automatic: large-v3-turbo with graphics card, otherwise small / Automatisch: large-v3-turbo mit Grafikkarte, sonst small", value: "auto", default: true },
+            { label: "base – fastest, less exact (60 MB) / am schnellsten, ungenauer", value: "base" },
+            { label: "small – good on any PC (190 MB) / gut auf jedem PC", value: "small" },
+            { label: "large-v3-turbo – best, needs a graphics card or Apple Silicon (574 MB) / am besten, braucht Grafikkarte oder Apple Silicon", value: "turbo" },
+        ],
+    },
+    captionsLanguage: {
+        type: OptionType.SELECT,
+        description: "Live subtitles: language spoken in the call / Live-Untertitel: Sprache im Call",
+        options: [
+            { label: "Like Discord / Wie Discord", value: "discord", default: true },
+            { label: "Detect automatically / Automatisch erkennen", value: "auto" },
+            { label: "Deutsch", value: "de" },
+            { label: "English", value: "en" },
+        ],
+    },
+    captionsGpu: {
+        type: OptionType.SELECT,
+        description: "Live subtitles: computing / Live-Untertitel: Rechnen",
+        options: [
+            { label: "Graphics card if possible (NVIDIA: 736 MB package) / Grafikkarte, wenn möglich (NVIDIA: Paket 736 MB)", value: "auto", default: true },
+            { label: "Processor only (9 MB package) / Nur Prozessor (Paket 9 MB)", value: "cpu" },
+        ],
+    },
+    captionsSummary: {
+        type: OptionType.SELECT,
+        description: "Live subtitles: after the call / Live-Untertitel: nach dem Call",
+        options: [
+            { label: "Offer transcript and summary / Protokoll und Zusammenfassung anbieten", value: "ask", default: true },
+            { label: "Nothing (transcript is discarded) / Nichts (Protokoll wird verworfen)", value: "off" },
+        ],
+    },
+    captionsIntro: {
+        type: OptionType.BOOLEAN,
+        description: "Live subtitles explanation confirmed",
+        default: false,
         hidden: true,
     },
     secretChat: {

@@ -15,6 +15,7 @@ import { ChannelStore, ExpressionPickerStore } from "@webpack/common";
 import type { ComponentType, ReactNode } from "react";
 
 import { StickerCornerChatButton, StickerCornerIcon, VIEW } from "./chatButton";
+import { CaptionsButton, startCaptionsFeature, stopCaptionsFeature } from "./captions";
 import { startClips, stopClips } from "./clip";
 import { FitsBar } from "./fitsBar";
 import { imageContextMenuPatch, messageContextMenuPatch } from "./contextMenu";
@@ -80,11 +81,11 @@ export default definePlugin({
 
     patches: [
         {
-            // Stimmverzerrer: Knopf im Voice-Panel unten links, vor Rauschunterdrückung und Trennen
+            // Stimmverzerrer und Live-Untertitel: Knöpfe im Voice-Panel unten links, vor Rauschunterdrückung und Trennen
             find: '"krisp-popout"',
             replacement: {
                 match: /children:\[(?=\i&&!\i\?\(0,\i\.jsx\)\(\i,\{channel:\i\}\):null,\(0,\i\.jsx\)\(\i,\{channel:\i\}\)\])/,
-                replace: "children:[$self.renderVoiceFxButton(),"
+                replace: "children:[$self.renderVoiceFxButton(),$self.renderCaptionsButton(),"
             }
         },
         {
@@ -179,6 +180,14 @@ export default definePlugin({
         );
     },
 
+    renderCaptionsButton(): ReactNode {
+        return (
+            <ErrorBoundary key="vc-stickercorner-captions" noop>
+                <CaptionsButton />
+            </ErrorBoundary>
+        );
+    },
+
     renderPanel({ activeView, channel, close }: PanelArgs): ReactNode {
         if (activeView !== VIEW || !channel) return null;
         return (
@@ -200,6 +209,7 @@ export default definePlugin({
         startClips();
         startVoiceFx();
         startSecret();
+        startCaptionsFeature();
         addChatBarButton("StickerCornerSecretChat", SecretChatButton, LockIcon);
     },
     stop() {
@@ -211,6 +221,7 @@ export default definePlugin({
         stopClips();
         stopVoiceFx();
         stopSecret();
+        stopCaptionsFeature();
         removeChatBarButton("StickerCornerSecretChat");
     },
 });

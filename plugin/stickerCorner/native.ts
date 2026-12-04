@@ -13,6 +13,7 @@ import { homedir } from "os";
 import { join } from "path";
 import { promisify } from "util";
 
+import * as Cap from "./captionsNative";
 import * as Clip from "./clipNative";
 import * as VFX from "./voiceFxNative";
 import * as VC from "./vosCompressorNative";
@@ -57,6 +58,18 @@ export const vcInstallFfmpeg = (_: IpcMainInvokeEvent) => VC.vcInstallFfmpeg();
 export const { clipSource, clipHotkeySet, clipHotkeyWait, clipBuild, clipRead, clipCleanup, clipAudioRead, clipAudioStop } = Clip;
 // Ton-Helfer: nur der Schalter „Musik“ kommt vom Renderer, exe und Argumente sind fest (Hash-Prüfung vor jedem Start)
 export const clipAudioStart = (e: IpcMainInvokeEvent, opts: { music: boolean; }) => Clip.clipAudioStart(e, { music: !!opts?.music });
+
+// Live-Untertitel: Whisper lokal, Ton der anderen per Prozess-Loopback (Logik in captionsNative.ts)
+export const captionsState = (_: IpcMainInvokeEvent) => Cap.captionsState();
+export const captionsInstall = (e: IpcMainInvokeEvent, input: { model: Cap.ModelId; gpu: boolean; }) => Cap.captionsInstall(e, input);
+export const captionsCancelInstall = (_: IpcMainInvokeEvent) => Cap.captionsCancelInstall();
+export const captionsEngineStart = (e: IpcMainInvokeEvent, input: { model: Cap.ModelId; language: string; gpu: boolean; }) => Cap.captionsEngineStart(e, input);
+export const captionsEngineStop = (_: IpcMainInvokeEvent) => Cap.captionsEngineStop();
+export const captionsRemoteStart = (_: IpcMainInvokeEvent) => Cap.captionsRemoteStart();
+export const captionsRemoteStop = (_: IpcMainInvokeEvent) => Cap.captionsRemoteStop();
+export const captionsTranscribe = (e: IpcMainInvokeEvent, req: { pcm?: Float32Array; fromMs?: number; toMs?: number; language?: string; }) => Cap.captionsTranscribe(e, req);
+export const captionsSummarize = (e: IpcMainInvokeEvent, input: { transcript: string; lang: "de" | "en"; }) => Cap.captionsSummarize(e, input);
+export const captionsPing = (_: IpcMainInvokeEvent) => Cap.captionsPing();
 
 // Stimmverzerrer: virtuelles Kabel installieren (Logik in voiceFxNative.ts)
 export const vfxInstallCable = (_: IpcMainInvokeEvent) => VFX.vfxInstallCable();

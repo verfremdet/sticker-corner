@@ -1,6 +1,22 @@
 {
-    "version": "1.20.2",
+    "version": "1.21.0",
     "news": [
+        {
+            "version": "1.21.0",
+            "date": "2026-12-04",
+            "items": {
+                "en": [
+                    "📝 Live subtitles in calls: the new button in the voice panel shows what people say right under their tile. Whisper runs on your own computer, sound and text go to no server",
+                    "Only with consent: starting posts a notice in the call's chat. Only people who react with ✅ are transcribed, a ❌ from anyone stops it for everyone. If someone without ✅ talks over it, that part is dropped",
+                    "After the call: transcript with a summary (locally with Ollama if installed, otherwise key sentences) – copy it or put it into the message box as a file. It stays only in memory"
+                ],
+                "de": [
+                    "📝 Live-Untertitel im Call: Der neue Knopf im Voice-Panel zeigt direkt unter der Kachel, was jemand sagt. Whisper läuft auf deinem eigenen PC, Ton und Text gehen an keinen Server",
+                    "Nur mit Zustimmung: Beim Start steht ein Hinweis im Chat des Calls. Mitgeschrieben wird nur, wer mit ✅ reagiert, ein ❌ von irgendwem beendet es für alle. Redet jemand ohne ✅ dazwischen, fällt diese Stelle weg",
+                    "Nach dem Call: Protokoll mit Zusammenfassung (lokal mit Ollama, falls installiert, sonst Kernsätze) – kopieren oder als Datei ins Eingabefeld legen. Es bleibt nur im Speicher"
+                ]
+            }
+        },
         {
             "version": "1.20.2",
             "date": "2026-12-03",
