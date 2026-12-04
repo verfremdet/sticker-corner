@@ -129,6 +129,38 @@ await t("Zusammenfassung: Ollama lokal, Sprachmodell statt Einbettungsmodell, de
   assert.match(chatBody.messages[0].content, /Deutsch/);
   assert.equal(chatBody.messages[1].content, "[20:01] Noah: Turnier am Samstag");
 });
+await t("Zusammenfassung: Ollama-Cloud-Modelle werden nie genommen (Protokoll ginge an ollama.com)", async () => {
+  const tags = { models: [
+    { name: "qwen3-coder:480b-cloud", remote_host: "https://ollama.com:443", remote_model: "qwen3-coder:480b" },
+    { name: "gpt-oss:120b-cloud" }, { name: "deepseek-v3.1:671b-cloud" }, { name: "kimi-k2:cloud" },
+    { name: "llama3.3:70b", remote_model: "llama3.3:70b", remote_host: "https://ollama.com:443" },
+    { name: "gemma3:4b" },
+  ] };
+  let chat = 0;
+  const srv = createServer((req, res) => {
+    const chunks = []; req.on("data", c => chunks.push(c));
+    req.on("end", () => {
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/api/tags") { res.end(JSON.stringify(srv.tags)); return; }
+      chat++; chatBody = JSON.parse(Buffer.concat(chunks).toString());
+      res.end(JSON.stringify({ message: { content: "- ok" } }));
+    });
+  });
+  srv.tags = tags;
+  await new Promise(r => srv.listen(0, "127.0.0.1", r));
+  N._test.setOllama("http://127.0.0.1:" + srv.address().port);
+  const r = await N.captionsSummarize(null, { transcript: "x", lang: "de" });
+  assert.equal(r.model, "gemma3:4b"); assert.equal(chatBody.model, "gemma3:4b");
+  // nur Cloud-Modelle → wie ohne Ollama, nichts wird gesendet
+  srv.tags = { models: tags.models.slice(0, 5) };
+  const before = chat;
+  assert.deepEqual(await N.captionsSummarize(null, { transcript: "x", lang: "de" }), { error: "noOllama" });
+  assert.equal(chat, before, "an ein Cloud-Modell gesendet");
+  assert.equal(N.isLocalModel({ name: "qwen2.5:7b" }), true);
+  assert.equal(N.isLocalModel({ name: "cloud-helper:7b" }), true, "„cloud“ im Namen allein ist kein Cloud-Modell");
+  srv.close();
+});
+
 await t("Zusammenfassung ohne Ollama → noOllama (Renderer macht dann Kernsätze)", async () => {
   N._test.setOllama("http://127.0.0.1:9");
   assert.deepEqual(await N.captionsSummarize(null, { transcript: "x", lang: "en" }), { error: "noOllama" });

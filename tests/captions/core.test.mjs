@@ -147,8 +147,7 @@ await t("Segmenter: 300 Zufallsläufe – kein Fenster an Whisper berührt je de
       }
     }
     for (const j of run(seg, ev, 36000).concat(seg.flush(36000))) {
-      if (j.source !== "remote") continue;
-      jobsChecked++;
+      jobsChecked++; // auch die eigene Stimme: über Lautsprecher steckt fremder Ton im Mikrofon
       for (const [lo, hi] of xSpans) assert.ok(j.toMs <= lo || j.fromMs >= hi, "Lauf " + k + ": Fenster " + j.fromMs + "–" + j.toMs + " berührt X " + lo + "–" + hi);
     }
   }
@@ -173,9 +172,18 @@ await t("Segmenter: nacheinander reden (Wechsel) → zwei Stücke, je richtig zu
   const seg = mk(); const f = finals(run(seg, [[0, A, true], [3000, A, false], [3300, B, true], [6000, B, false]], 9000));
   assert.deepEqual(f.map(j => j.userId), [A, B]);
 });
-await t("Segmenter: eigene Stimme (eigenes Mikrofon) bleibt, auch wenn jemand ohne Zustimmung gleichzeitig redet", () => {
-  const seg = mk(); const f = finals(run(seg, [[0, ME, true], [3000, ME, false], [500, X, true], [2500, X, false]], 6000));
-  assert.deepEqual(f.map(j => [j.userId, j.source]), [[ME, "self"]]);
+await t("Segmenter: eigene Stimme fällt weg, wenn jemand ohne Zustimmung dazwischen redet (Lautsprecher → sein Ton im Mikrofon)", () => {
+  const seg = mk(); const f = finals(run(seg, [[0, ME, true], [3000, ME, false], [500, X, true], [700, X, false]], 6000));
+  assert.equal(f.length, 0);
+  assert.ok(seg.dropped.some(d => d.userId === ME && d.reason === "foreign"));
+});
+await t("Segmenter: eigene Stimme – Vor-/Nachlauf wird vor dem Ton von jemandem ohne Zustimmung gekappt", () => {
+  const seg = mk(); const f = finals(run(seg, [[0, X, true], [1000, X, false], [1100, ME, true], [4000, ME, false], [4200, X, true], [6000, X, false]], 8000));
+  assert.deepEqual(f.map(j => [j.userId, j.source, j.fromMs, j.toMs]), [[ME, "self", 1450, 3850]]);
+});
+await t("Segmenter: eigene Stimme und jemand mit Zustimmung gleichzeitig → beide behalten ihr Stück (getrennte Quellen)", () => {
+  const seg = mk(); const f = finals(run(seg, [[0, ME, true], [3000, ME, false], [0, A, true], [3000, A, false]], 6000));
+  assert.deepEqual(f.map(j => j.userId).sort(), [A, ME]);
 });
 await t("Segmenter: Dauerreden wird nach 14 s geschnitten, Fortsetzung ohne Vorlauf und lückenlos", () => {
   const seg = mk(); const f = finals(run(seg, [[0, A, true], [20000, A, false]], 23000));

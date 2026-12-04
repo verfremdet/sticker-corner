@@ -273,6 +273,48 @@ await t("Neustart während des Nachlaufs: wartet auf das alte Beenden, Whisper u
   await m.stopCaptions("user");
 });
 
+await t("Eigene Stimme: redet jemand ohne ✅ dazwischen (Lautsprecher), geht auch vom Mikrofon nichts an Whisper", async () => {
+  const { m, st } = await env({ reactions: { "✅": ["me"] } });
+  await m.startCaptions(); await sleep(50);
+  const ring = m._test.session.mic.ring;
+  const feed = setInterval(() => ring.push(Float32Array.from({ length: 1600 }, (_, i) => 0.2 * Math.sin(i / 4)), Date.now()), 100);
+  st.speaking.add("me"); await sleep(500); await speak(st, "b", 300); await sleep(700); st.speaking.delete("me");
+  await sleep(1300);
+  clearInterval(feed);
+  assert.equal(trs(st).filter(x => x.pcm).length, 0, "Mikrofon-Ton mit fremder Stimme an Whisper");
+  assert.equal(m._test.session.lines.length, 0);
+  await m.stopCaptions("user");
+});
+
+await t("✅ nach dem Call zurückgenommen → aus dem fertigen Protokoll entfernt, Meldung dazu", async () => {
+  const { m, st } = await env({ reactions: { "✅": ["me", "a", "b"] } });
+  await m.startCaptions(); await sleep(50);
+  await speak(st, "a", 1200); await sleep(1300);
+  await speak(st, "b", 1200); await sleep(1300);
+  await m.stopCaptions("user");
+  assert.deepEqual(m._test.last.lines.map(l => l.userId), ["a", "b"]);
+  dispatch(m, { type: "MESSAGE_REACTION_REMOVE", messageId: "msg1", userId: "a", emoji: { name: "✅" } });
+  assert.deepEqual(m._test.last.lines.map(l => l.userId), ["b"]);
+  assert.ok(__notes.some(x => /A hat ✅ zurückgenommen/.test(x.text)));
+  dispatch(m, { type: "MESSAGE_REACTION_REMOVE_ALL", messageId: "msg1" });
+  assert.equal(m._test.last, null, "nach „alle ✅ entfernt“ bleibt nichts von den anderen");
+});
+
+await t("✅ im Nachlauf zurückgenommen → das letzte Stück wird nicht mehr ins Protokoll übernommen", async () => {
+  const { m, st } = await env({ reactions: { "✅": ["me", "a"] } });
+  await m.startCaptions(); await sleep(50);
+  await speak(st, "a", 1200); await sleep(1300); // ein fertiges Stück von a
+  st.trDelay = 1000;
+  st.speaking.add("a"); await sleep(1200);
+  const stop = m.stopCaptions("user"); // Nachlauf erkennt noch das laufende Stück (1 s)
+  st.speaking.delete("a");
+  await sleep(200);
+  dispatch(m, { type: "MESSAGE_REACTION_REMOVE", messageId: "msg1", userId: "a", emoji: { name: "✅" } });
+  await stop;
+  assert.equal(m._test.last, null, "a steht noch im Protokoll: " + JSON.stringify(m._test.last?.lines));
+  st.trDelay = 0;
+});
+
 await t("Whisper fehlt → erst fragen (mit Größe), geladen wird erst nach Klick auf Herunterladen", async () => {
   const { m, st } = await env({ installed: false });
   await m.startCaptions();

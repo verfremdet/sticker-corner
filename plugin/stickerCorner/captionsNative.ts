@@ -469,6 +469,15 @@ export async function captionsState() {
 // ---------- Zusammenfassung über Ollama (lokal) ----------
 
 let OLLAMA = "http://127.0.0.1:11434";
+
+/** Läuft dieses Ollama-Modell lokal? Cloud-Modelle heißen „name:tag-cloud“ bzw. „name:cloud“ oder tragen remote_host/remote_model */
+export function isLocalModel(m: any): boolean {
+    const name = String(m?.name ?? m?.model ?? "");
+    if (!name) return false;
+    if (/(^|[:\-])cloud$/i.test(name) || /-cloud(:|$)/i.test(name)) return false;
+    if (m?.remote_host || m?.remote_model || m?.details?.remote_host) return false;
+    return true;
+}
 const PREFER = [/qwen/i, /llama3|llama-3/i, /gemma/i, /mistral/i, /phi/i];
 
 export async function captionsSummarize(_: unknown, input: { transcript: string; lang: "de" | "en"; }): Promise<{ text?: string; model?: string; error?: "noOllama" | "failed"; }> {
@@ -477,7 +486,8 @@ export async function captionsSummarize(_: unknown, input: { transcript: string;
     try {
         const r = await fetch(OLLAMA + "/api/tags", { signal: AbortSignal.timeout(2500) });
         const j: any = await r.json();
-        models = (j?.models ?? []).map((m: any) => String(m?.name ?? "")).filter((n: string) => n && !/embed|whisper|vision|llava/i.test(n));
+        // Nur Modelle auf diesem PC: Ollama-Cloud-Modelle („…:120b-cloud“, mit remote_host/remote_model) schicken den Text an ollama.com
+        models = (j?.models ?? []).filter((m: any) => isLocalModel(m)).map((m: any) => String(m.name)).filter((n: string) => !/embed|whisper|vision|llava/i.test(n));
     } catch { return { error: "noOllama" }; }
     if (!models.length) return { error: "noOllama" };
     const model = PREFER.map(re => models.find(n => re.test(n))).find(Boolean) ?? models[0];

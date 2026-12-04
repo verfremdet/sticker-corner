@@ -205,6 +205,7 @@ interface Utt { id: number; userId: string; start: number; spokenMs: number; onS
  * Regeln: Wer nicht zugestimmt hat, wird nie mitgeschrieben – und spricht er in ein fremdes Stück hinein, fällt auch
  * dieses weg (sein Ton wäre drin). Geprüft wird immer genau das Tonfenster, das an Whisper geht (mit Vor- und Nachlauf);
  * der Ton einer Person ohne Zustimmung gilt als [an − preMs, aus + postMs], Vor-/Nachlauf wird davor gekappt.
+ * Das gilt auch für die eigene Stimme (Mikrofon), denn über Lautsprecher landet der Ton der anderen im Mikrofon.
  * Reden zwei gleichzeitig, bekommt das Stück, wer mehr gesprochen hat (der Text des anderen steckt darin, ein zweites
  * Mal käme er doppelt).
  */
@@ -260,14 +261,16 @@ export class Segmenter {
      */
     private window(userId: string, a: number, b: number, from: number, to: number, now: number, horizon: number): { fromMs: number; toMs: number; } | Dropped["reason"] {
         if (!this.consent(userId)) return "consent";
-        // eigene Stimme kommt vom eigenen Mikrofon – der Ton der anderen steckt darin nicht
-        if (this.src(userId) === "self") return { fromMs: from, toMs: to };
+        // Eigene Stimme kommt vom eigenen Mikrofon. Mit Lautsprechern steckt der Ton der anderen trotzdem darin
+        // (Chromiums Echo-Unterdrückung kennt Discords eigene Wiedergabe nicht) – darum gilt die Regel für Leute ohne
+        // Zustimmung auch hier. Die Regel „wer mehr redet, bekommt den Text“ gilt nur im gemischten Strom der anderen.
+        const self = this.src(userId) === "self";
         const c = this.cfg;
         // Wer jetzt (noch unbemerkt) anfängt, dessen Ton kann bis preMs vor seiner Anzeige liegen → nie Ton nach horizon
         to = Math.min(to, horizon);
         const mine = this.spokeIn(userId, a, b, now);
         for (const [other, list] of this.spans) {
-            if (other === userId || other === this.selfId) continue;
+            if (other === userId || (!self && other === this.selfId)) continue;
             if (!this.consent(other)) {
                 if (this.spokeIn(other, a, b, now) > c.foreignMs) return "foreign";
                 for (const [on, off] of list) {
@@ -279,6 +282,7 @@ export class Segmenter {
                 }
                 continue;
             }
+            if (self) continue;
             const theirs = this.spokeIn(other, a, b, now);
             if (!theirs || theirs < mine * 0.6) continue;
             // Der andere redet in diesem Stück viel mit: Wer insgesamt länger am Stück redet, bekommt den Text (bei Gleichstand fest nach ID)

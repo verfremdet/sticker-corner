@@ -117,6 +117,7 @@ const TXT = {
     stop: () => de() ? "Beenden" : "Stop",
     objected: (who: string) => de() ? who + " hat mit " + NO + " widersprochen. Die Untertitel sind für alle beendet." : who + " objected with " + NO + ". Subtitles are stopped for everyone.",
     deleted: () => de() ? "Der Hinweis im Chat wurde gelöscht. Ohne sichtbaren Hinweis laufen keine Untertitel – beendet." : "The notice in the chat was deleted. Without a visible notice there are no subtitles – stopped.",
+    withdrawnAfter: (who: string) => de() ? who + " hat " + YES + " zurückgenommen – ist aus dem Protokoll entfernt." : who + " took back " + YES + " – removed from the transcript.",
     withdrawn: (who: string) => de() ? who + " hat " + YES + " zurückgenommen – wird nicht mehr mitgeschrieben und ist aus dem Protokoll entfernt." : who + " took back " + YES + " – no longer transcribed and removed from the transcript.",
     stopped: () => de() ? "Untertitel beendet" : "Subtitles stopped",
     finishing: () => de() ? "Die letzten Sätze der vorigen Runde werden noch erkannt (höchstens 15 s), dann geht es los." : "The last sentences of the previous round are still being recognized (at most 15 s), then it starts.",
@@ -285,7 +286,10 @@ let draining: Session | null = null;
 let stopping: Promise<void> | null = null;
 let busy = false;
 let gen = 0;
-let last: { lines: Line[]; started: number; channelName: string; } | null = null;
+let last: { lines: Line[]; started: number; channelName: string; msgId: string | null; selfId: string; guildId: string | null; } | null = null;
+/** ✅ nach dem Ende zurückgenommen (Hinweis-ID → Personen): auch ein schon offenes Protokoll-Fenster blendet sie aus */
+const revoked = new Map<string, Set<string>>();
+let revokedRev = 0;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(f => f());
 export const captionsActive = () => !!session;
@@ -415,9 +419,39 @@ async function pollConsent() {
     if (yes) setConsent(s, yes);
 }
 
+/**
+ * ✅ zurückgenommen, nachdem die Runde schon zu ist (im Nachlauf oder nach dem Call): rückwirkend aus dem, was noch
+ * erkannt wird, und aus dem fertigen Protokoll. ids = null: alle ✅ entfernt (außer deinem).
+ */
+function withdrawEnded(msgId: string, ids: string[] | null) {
+    const d = draining;
+    if (d?.msgId === msgId) setConsent(d, ids ? [...d.consent].filter(x => !ids.includes(x)) : [d.selfId]);
+    const l = last;
+    if (l?.msgId !== msgId) return;
+    const gone = (id: string) => id !== l.selfId && (!ids || ids.includes(id));
+    const who = [...new Set(l.lines.map(x => x.userId).filter(gone))];
+    if (!who.length) return;
+    const set = revoked.get(msgId) ?? new Set<string>();
+    who.forEach(id => set.add(id));
+    revoked.set(msgId, set);
+    revokedRev++;
+    const kept = l.lines.filter(x => !gone(x.userId));
+    last = kept.length ? { ...l, lines: kept } : null;
+    for (const id of who) note(TXT.stopped(), TXT.withdrawnAfter(nameOf(id, l.guildId)), "info", { ms: 8000 });
+    emit();
+}
+
 function onReaction(a: any) {
     const s = session;
-    if (!s?.msgId || a?.messageId !== s.msgId) return;
+    if (!s?.msgId || a?.messageId !== s.msgId) {
+        // Runde schon zu: Zurücknehmen gilt weiter (Widerspruch ❌ hat nichts mehr zu beenden)
+        const mid = a?.messageId ? String(a.messageId) : "";
+        if (!mid || (draining?.msgId !== mid && last?.msgId !== mid)) return;
+        const uid = String(a?.userId ?? "");
+        if (a.type === "MESSAGE_REACTION_REMOVE" && a?.emoji?.name === YES && uid) withdrawEnded(mid, [uid]);
+        else if (a.type === "MESSAGE_REACTION_REMOVE_ALL" || (a.type === "MESSAGE_REACTION_REMOVE_EMOJI" && a?.emoji?.name === YES)) withdrawEnded(mid, null);
+        return;
+    }
     const emoji = a?.emoji?.name;
     const uid = String(a?.userId ?? "");
     if (a.type === "MESSAGE_REACTION_ADD") {
@@ -704,7 +738,7 @@ async function finish(s: Session, why: StopWhy, who?: string) {
     const lines = s.lines.filter(l => s.consent.has(l.userId)).map(({ uttId, ...l }) => l).sort((a, b) => a.startMs - b.startMs);
     if (!lines.length) { if (why === "user" || why === "left" || why === "setting") note(TXT.stopped(), "", "info", { ms: 4000 }); return; }
     const ch: any = ChannelStore.getChannel(s.channelId);
-    last = { lines, started: s.started, channelName: ch?.name || (de() ? "Call" : "call") };
+    last = { lines, started: s.started, channelName: ch?.name || (de() ? "Call" : "call"), msgId: s.msgId, selfId: s.selfId, guildId: s.guildId };
     if (settings.store.captionsSummary === "off") { note(TXT.stopped(), "", "info", { ms: 4000 }); return; }
     const sum = summarize(lines);
     const people = new Set(lines.map(l => l.userId)).size;
@@ -813,7 +847,15 @@ function renderStatus() {
 
 // ---------- Protokoll + Zusammenfassung ----------
 
-function TranscriptModal({ modalProps, data }: { modalProps: RenderModalProps; data: NonNullable<typeof last>; }) {
+function TranscriptModal({ modalProps, data: initial }: { modalProps: RenderModalProps; data: NonNullable<typeof last>; }) {
+    // nimmt jemand sein ✅ zurück, während das Fenster offen ist, verschwindet er sofort auch hier
+    const [, force] = React.useReducer((x: number) => x + 1, 0);
+    React.useEffect(() => { listeners.add(force); return () => void listeners.delete(force); }, []);
+    const rev = revokedRev;
+    const data = React.useMemo(() => {
+        const out = initial.msgId ? revoked.get(initial.msgId) : null;
+        return out?.size ? { ...initial, lines: initial.lines.filter(l => !out.has(l.userId)) } : initial;
+    }, [initial, rev]);
     const sum: Summary = React.useMemo(() => summarize(data.lines), [data]);
     const text = React.useMemo(() => transcriptText(data.lines), [data]);
     const [ai, setAi] = React.useState<{ text?: string; model?: string; busy: boolean; }>({ busy: true });

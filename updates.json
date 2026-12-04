@@ -1,6 +1,22 @@
 {
-    "version": "1.21.1",
+    "version": "1.21.2",
     "news": [
+        {
+            "version": "1.21.2",
+            "date": "2026-12-04",
+            "items": {
+                "en": [
+                    "📝 Live subtitles: your own voice is also dropped when someone without ✅ talks at the same time – with speakers their voice ends up in your microphone",
+                    "Taking back ✅ now also works after the call: the person is removed from the finished transcript right away",
+                    "The summary only uses Ollama models on your own computer, never Ollama cloud models"
+                ],
+                "de": [
+                    "📝 Live-Untertitel: Auch deine eigene Stimme fällt weg, wenn jemand ohne ✅ gleichzeitig redet – über Lautsprecher landet seine Stimme in deinem Mikrofon",
+                    "✅ zurücknehmen geht jetzt auch nach dem Call: Die Person verschwindet sofort aus dem fertigen Protokoll",
+                    "Die Zusammenfassung nimmt nur Ollama-Modelle auf deinem PC, nie Ollama-Cloud-Modelle"
+                ]
+            }
+        },
         {
             "version": "1.21.1",
             "date": "2026-12-04",

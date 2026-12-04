@@ -2,9 +2,9 @@
 
 ```
 node tests/captions/build.mjs <Vencord-Ordner mit node_modules>
-node tests/captions/core.test.mjs     # Ton-Puffer, 48k→16k, WAV, Halluzinationsfilter, Äußerungen je Person, Zustimmungs-Fenster (inkl. 300 Zufallsläufe), Kurzfassung (26)
-node tests/captions/native.test.mjs   # Hauptprozess: Schalter gegen whisper.cpp b5907 (whisper-b5907-flags.json), whisper-server nachgebaut, Puffer der anderen, Ollama nachgebaut, echtes Laden + SHA-256 + Entpacken (12)
-node tests/captions/flow.test.mjs     # Ablauf mit nachgebautem Discord: Hinweis, ✅/❌, Zurücknehmen, Löschen, Geheimchat, Kachel, Protokoll, Verlassen mitten im Satz, Neustart im Nachlauf (16)
+node tests/captions/core.test.mjs     # Ton-Puffer, 48k→16k, WAV, Halluzinationsfilter, Äußerungen je Person, Zustimmungs-Fenster (inkl. 300 Zufallsläufe), eigene Stimme mit fremdem Ton, Kurzfassung (28)
+node tests/captions/native.test.mjs   # Hauptprozess: Schalter gegen whisper.cpp b5907 (whisper-b5907-flags.json), whisper-server nachgebaut, Puffer der anderen, Ollama nachgebaut, ohne Ollama-Cloud-Modelle, echtes Laden + SHA-256 + Entpacken (13)
+node tests/captions/flow.test.mjs     # Ablauf mit nachgebautem Discord: Hinweis, ✅/❌, Zurücknehmen, Löschen, Geheimchat, Kachel, Protokoll, Verlassen mitten im Satz, Neustart im Nachlauf, eigene Stimme mit fremdem Ton, ✅ zurücknehmen nach dem Ende (19)
 ```
 
 Optional, startet echte Programme (nicht im Standardlauf):
